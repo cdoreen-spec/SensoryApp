@@ -193,8 +193,8 @@ function inviteCopy(options) {
       <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
         ${
           options.partnerUrlA && options.partnerUrlB
-            ? "Each partner opens their own button below, then signs in with the email and password in this message."
-            : "Open the button below, then sign in with the email and password in this message. This password was created only for you. It will not work for anyone else, so please do not share it."
+            ? "Each partner opens their own button below, then signs in with the username and password in this message. Type the username in the Email field."
+            : "Open the button below, then sign in with the username and password in this message. Type the username in the Email field. This password was created only for you. It will not work for anyone else, so please do not share it."
         }
       </p>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px;background:${COLORS.cream};border:1px solid ${COLORS.line};border-radius:14px;">
@@ -203,7 +203,7 @@ function inviteCopy(options) {
             ${headingHtml(questionnaire || "Your questionnaire")}
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
               ${detailRow("Questionnaire", questionnaire)}
-              ${detailRow("Email", options.email)}
+              ${detailRow("Username", options.email)}
               ${detailRow("Password", options.password)}
               ${detailRow("Expires", options.expiresAt || "14 days from today")}
             </table>
@@ -212,8 +212,8 @@ function inviteCopy(options) {
       </table>
       ${
         options.partnerUrlA && options.partnerUrlB
-          ? `<p style="margin:0 0 16px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
-              Each partner opens their own link and signs in with the email and password above. When both have finished, the combined report is built.
+          ? `            <p style="margin:0 0 16px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
+              Each partner opens their own link and signs in with the username and password above. Type the username in the Email field. When both have finished, the combined report is built.
             </p>
             ${ctaButton(options.partnerUrlA, "Partner 1 — open questionnaire")}
             <p style="margin:0 0 8px;font-family:${FONTS.sans};font-size:14px;line-height:1.6;color:${COLORS.muted};">If the button does not work, copy Partner 1’s link:</p>
@@ -331,20 +331,72 @@ function signInCopy(options) {
   };
 }
 
+function questionnaireLinkText(options) {
+  const expires = options.expiresAt
+    ? `The link expires on ${options.expiresAt}. It stops working once the questionnaire is finished.`
+    : "The link stops working once the questionnaire is finished.";
+  const username = String(options.email || "").trim();
+  const password = String(options.password || "");
+  const lines = ["Hello,", ""];
+  if (password) {
+    lines.push(
+      "Your occupational therapist at Soulful Sensory OT has invited you to complete a questionnaire at home.",
+      "",
+      "Open the link below, then sign in with this username and password. Type the username in the Email field.",
+      `Username: ${username}`,
+      `Password: ${password}`,
+      ""
+    );
+  } else {
+    lines.push(
+      "Your occupational therapist at Soulful Sensory OT has invited you to complete a questionnaire when you have a quiet moment.",
+      ""
+    );
+  }
+  lines.push(options.inviteUrl || "", "", expires, "", "Kind regards,", "Soulful Sensory OT");
+  return lines.join("\n");
+}
+
 function questionnaireLinkCopy(options) {
   const expires = options.expiresAt ? `The link expires on ${options.expiresAt}. ` : "";
+  const username = String(options.email || "").trim();
+  const password = String(options.password || "");
+  const credentials = password
+    ? `
+      <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
+        Open the button below, then sign in with this username and password so you can complete the questionnaire at home. Type the username in the Email field.
+      </p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px;background:${COLORS.cream};border:1px solid ${COLORS.line};border-radius:14px;">
+        <tr>
+          <td style="padding:18px 22px;">
+            ${headingHtml("Your sign-in")}
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+              ${detailRow("Username", username)}
+              ${detailRow("Password", password)}
+              ${detailRow("Expires", options.expiresAt)}
+            </table>
+          </td>
+        </tr>
+      </table>
+      <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
+        ${escapeHtml(expires)}The link stops working once the questionnaire is finished.
+      </p>`
+    : `
+      <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
+        ${escapeHtml(expires)}It stops working once the questionnaire is finished. There is nothing else you need to enter before you begin.
+      </p>`;
   return {
     eyebrow: "Questionnaire",
     title: "Your questionnaire",
-    hero: "A questionnaire is ready when you are",
+    hero: password ? "Your questionnaire is ready to complete at home" : "A questionnaire is ready when you are",
     bodyHtml: `
       <p style="margin:0 0 16px;font-family:${FONTS.serif};font-size:22px;line-height:1.35;color:${COLORS.forest};">Hello,</p>
       <p style="margin:0 0 16px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
-        Your occupational therapist at <strong>Soulful Sensory OT</strong> has invited you to complete a questionnaire when you have a quiet moment.
+        Your occupational therapist at <strong>Soulful Sensory OT</strong> has invited you to complete a questionnaire${
+          password ? " at home" : " when you have a quiet moment"
+        }.
       </p>
-      <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
-        ${escapeHtml(expires)}It stops working once the questionnaire is finished. There is nothing else you need to enter before you begin.
-      </p>
+      ${credentials}
       ${ctaButton(options.inviteUrl, "Open the questionnaire")}
       <p style="margin:0 0 8px;font-family:${FONTS.sans};font-size:14px;line-height:1.6;color:${COLORS.muted};">
         If the button does not work, copy this link into your browser:
@@ -455,5 +507,6 @@ function buildEmailHtml(options, { publicImages } = {}) {
 module.exports = {
   buildEmailHtml,
   emailAttachments,
+  questionnaireLinkText,
   COLORS,
 };

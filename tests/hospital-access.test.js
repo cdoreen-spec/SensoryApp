@@ -234,22 +234,45 @@ test("email link is not stored unless asked, and the message has no health detai
   assert.match(sent.body.inviteUrl, /patient=/);
   assert.equal(sent.body.user.email, "");
   assert.equal(sent.body.user.emailKept, false);
+  assert.equal(sent.body.username, undefined);
+  assert.equal(sent.body.password, undefined);
+  const tooShort = await handleRequest({
+    action: "sendQuestionnaireLink",
+    sessionToken: admin.token,
+    patientId: "private-new",
+    to: "family@example.com",
+    password: "short",
+    origin: "http://127.0.0.1:8787",
+  });
+  assert.equal(tooShort.status, 400);
   const kept = await handleRequest({
     action: "sendQuestionnaireLink",
     sessionToken: admin.token,
     patientId: "private-new",
     to: "family@example.com",
+    password: "Home-pass-1234",
     keepEmail: true,
     origin: "http://127.0.0.1:8787",
   });
   assert.equal(kept.status, 200, kept.body.error);
   assert.equal(kept.body.user.email, "family@example.com");
   assert.equal(kept.body.user.emailKept, true);
+  assert.equal(kept.body.username, "family@example.com");
+  assert.equal(kept.body.password, "Home-pass-1234");
   const log = kept.body.activityLog.map((entry) => `${entry.action} ${entry.detail}`).join("\n");
   assert.match(log, /link.sent/);
   assert.equal(log.includes("family@example.com"), false);
+  assert.equal(log.includes("Home-pass-1234"), false);
   assert.equal(log.includes("ward@example.com"), false);
   assert.equal(log.includes("Sleep"), false);
+  const signedIn = await handleRequest({
+    action: "login",
+    email: "family@example.com",
+    password: "Home-pass-1234",
+    inviteToken: new URL(kept.body.inviteUrl).searchParams.get("patient"),
+  });
+  assert.equal(signedIn.status, 200, signedIn.body.error);
+  assert.equal(signedIn.body.user.id, "private-new");
 });
 
 test("links expire after completion and therapists can be reset", async () => {

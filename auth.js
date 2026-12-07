@@ -839,6 +839,27 @@ async function resetPatientPassword(userId) {
   return { ok: true, user: publicUser(user), password };
 }
 
+async function applyIssuedPatientPassword(userId, password) {
+  const actor = getCurrentUser();
+  if (!actor || (actor.role !== AUTH_ROLES.admin && actor.role !== AUTH_ROLES.therapist)) {
+    return { ok: false, error: "Only a therapist can set a patient password." };
+  }
+  const trimmed = String(password || "");
+  if (trimmed.length < 8) return { ok: false, error: "Password must be at least 8 characters." };
+  const users = getUsers();
+  const user = users.find((entry) => entry.id === userId);
+  if (!user || user.role !== AUTH_ROLES.patient) return { ok: false, error: "Patient account not found." };
+  const salt = createSalt();
+  user.salt = salt;
+  user.passwordHash = await hashPassword(trimmed, salt);
+  user.temporaryPassword = trimmed;
+  user.passwordCustomized = true;
+  user.emailKept = true;
+  user.updatedAt = new Date().toISOString();
+  saveUsers(users);
+  return { ok: true, user: publicUser(user), password: trimmed };
+}
+
 function markPatientScreeningComplete(userId) {
   const users = getUsers();
   const user = users.find((entry) => entry.id === userId);
@@ -1427,6 +1448,7 @@ const Auth = {
   setPatientDeliveryEmail,
   patientTemporaryPassword,
   resetPatientPassword,
+  applyIssuedPatientPassword,
   markPatientScreeningComplete,
   setPatientAssessmentId,
   findUserByInviteToken,

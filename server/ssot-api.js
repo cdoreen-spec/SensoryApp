@@ -17,7 +17,7 @@ const STATUS = Object.freeze({
   disabled: "disabled",
 });
 
-const { buildEmailHtml, emailAttachments } = require("./email-layout");
+const { buildEmailHtml, emailAttachments, questionnaireLinkText } = require("./email-layout");
 const { therapistSummaryAttachment, coupleScoreSummaryAttachment } = require("./therapist-summary");
 const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const STAFF_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
@@ -1971,25 +1971,35 @@ async function handleSendQuestionnaireLink(state, body, origin) {
   if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
     return json(400, { ok: false, error: "Please enter the email address to send the link to." });
   }
-  if (body.keepEmail === true) {
+  const privatePatient = patientCategory(patient) !== "hospital";
+  let username = "";
+  let password = "";
+  if (privatePatient) {
+    password = String(body.password || "");
+    if (password && (password.length < 8 || password.length > 80)) {
+      return json(400, { ok: false, error: "Password must be at least 8 characters." });
+    }
+    if (!password) password = createTemporaryPassword();
+    username = to;
+    patient.email = username;
+    patient.emailKept = true;
+    if (!patient.salt) patient.salt = createSalt();
+    patient.passwordHash = hashPassword(password, patient.salt);
+    patient.passwordCustomized = true;
+    patient.updatedAt = new Date().toISOString();
+  } else if (body.keepEmail === true) {
     patient.email = to;
     patient.emailKept = true;
     patient.updatedAt = new Date().toISOString();
   }
   const inviteUrl = buildPatientLink(patient, body.origin || origin);
   const expiresLabel = formatExpiry(patient.expiresAt);
-  const message = [
-    "Hello,",
-    "",
-    "Your occupational therapist at Soulful Sensory OT has invited you to complete a questionnaire when you have a quiet moment.",
-    "",
+  const message = questionnaireLinkText({
+    email: username,
+    password,
     inviteUrl,
-    "",
-    expiresLabel ? `The link expires on ${expiresLabel}. It stops working once the questionnaire is finished.` : "The link stops working once the questionnaire is finished.",
-    "",
-    "Kind regards,",
-    "Soulful Sensory OT",
-  ].join("\n");
+    expiresAt: expiresLabel,
+  });
   appendActivity(state, {
     actorUserId: actor.id,
     actorName: actor.name,
@@ -2009,6 +2019,8 @@ async function handleSendQuestionnaireLink(state, body, origin) {
       kind: "questionnaire-link",
       inviteUrl,
       expiresAt: expiresLabel,
+      email: username,
+      password,
       name: "",
     });
     emailed = true;
@@ -2024,6 +2036,7 @@ async function handleSendQuestionnaireLink(state, body, origin) {
     inviteUrl,
     expiresAt: patient.expiresAt,
     emailKept: patient.emailKept === true,
+    ...(privatePatient ? { username, password } : {}),
     user: publicUser(patient),
     ...staffSnapshot(state, actor),
   });

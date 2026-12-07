@@ -488,24 +488,48 @@ const Hospital = (() => {
     return actions;
   }
 
+  function createLinkPassword() {
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    const length = 12;
+    const bytes = new Uint8Array(length);
+    if (typeof crypto !== "undefined" && crypto.getRandomValues) crypto.getRandomValues(bytes);
+    else {
+      for (let i = 0; i < length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    return Array.from(bytes, (value) => alphabet[value % alphabet.length]).join("");
+  }
+
   function renderLinkPanel() {
     const panel = state.linkPanel;
     if (!panel) return "";
     if (panel.mode === "email") {
+      const withCredentials = panel.includeCredentials === true;
       return `
         <form class="link-panel" data-link-form>
           <h3 class="dashboard__panel-title">Email a link</h3>
-          <p class="prefs-hint">The message is a short invitation and the link. It does not include health details. The address is not saved unless you tick the box.</p>
+          <p class="prefs-hint">${
+            withCredentials
+              ? "The email includes a username and password so they can sign in and complete the questionnaire at home. The email address is their username. They type it in the Email field."
+              : "The message is a short invitation and the link. It does not include health details. The address is not saved unless you tick the box."
+          }</p>
           ${panel.error ? `<p class="error-banner" role="alert">${escapeHtml(panel.error)}</p>` : ""}
           ${panel.notice ? `<p class="auth__notice" role="status">${escapeHtml(panel.notice)}</p>` : ""}
           <label class="auth__field">
-            <span>Email address</span>
+            <span>${withCredentials ? "Email address (username)" : "Email address"}</span>
             <input type="email" name="to" required autocomplete="off" value="${escapeHtml(panel.to || "")}" />
           </label>
-          <label class="prefs-choice">
-            <input type="checkbox" name="keepEmail" ${panel.keepEmail ? "checked" : ""} />
-            <span><strong>Keep this email on the record</strong><em>Leave this unticked and the address is used only to send the message.</em></span>
-          </label>
+          ${
+            withCredentials
+              ? `<label class="auth__field">
+                  <span>Password</span>
+                  <input type="text" name="password" required minlength="8" autocomplete="off" spellcheck="false" value="${escapeHtml(panel.password || "")}" />
+                </label>
+                <p class="prefs-hint">These details are inserted into the email. The address is kept as their username so they can sign in again.</p>`
+              : `<label class="prefs-choice">
+                  <input type="checkbox" name="keepEmail" ${panel.keepEmail ? "checked" : ""} />
+                  <span><strong>Keep this email on the record</strong><em>Leave this unticked and the address is used only to send the message.</em></span>
+                </label>`
+          }
           <div class="clinician__actions">
             <button type="submit" class="btn btn-primary" ${panel.busy ? "disabled" : ""}>${panel.busy ? "Sending…" : "Send link"}</button>
             <button type="button" class="btn btn-secondary" data-action="close-link-panel">Close</button>
@@ -600,7 +624,17 @@ const Hospital = (() => {
   }
 
   async function openEmail(patient) {
-    state.linkPanel = { mode: "email", patientId: patient.id, to: "", keepEmail: false, error: null, notice: null };
+    const includeCredentials = patient.category !== "hospital";
+    state.linkPanel = {
+      mode: "email",
+      patientId: patient.id,
+      to: includeCredentials && patient.emailKept ? patient.email || "" : "",
+      keepEmail: includeCredentials,
+      includeCredentials,
+      password: includeCredentials ? createLinkPassword() : "",
+      error: null,
+      notice: null,
+    };
     state.dashboardNotice = null;
     render({ scrollToTop: true });
   }
@@ -998,6 +1032,7 @@ const Hospital = (() => {
     if (action === "patient-category") {
       state.patientCategoryTab = btn.getAttribute("data-category") === "hospital" ? "hospital" : "private";
       state.accessPanelPatientId = null;
+      state.linkPanel = null;
       render();
       return;
     }
@@ -1116,11 +1151,22 @@ const Hospital = (() => {
     if (!panel?.patientId) return;
     const data = new FormData(form);
     const to = String(data.get("to") || "").trim();
-    const keepEmail = data.get("keepEmail") === "on";
+    const includeCredentials = panel.includeCredentials === true;
+    const keepEmail = includeCredentials || data.get("keepEmail") === "on";
+    const password = includeCredentials ? String(data.get("password") || "") : "";
+    if (includeCredentials && password.length < 8) {
+      panel.to = to;
+      panel.password = password;
+      panel.error = "Password must be at least 8 characters.";
+      panel.notice = null;
+      render();
+      return;
+    }
     panel.busy = true;
     panel.error = null;
     panel.to = to;
     panel.keepEmail = keepEmail;
+    panel.password = password;
     render();
     try {
       let result;
@@ -1129,24 +1175,36 @@ const Hospital = (() => {
           patientId: panel.patientId,
           to,
           keepEmail,
+          password,
         });
       } else {
         result = { ok: false, error: "Email is sent by the practice server. Start it with npm start." };
       }
       if (result?.user) rememberPatient(result.user);
+      if (includeCredentials && result?.password && typeof Auth !== "undefined" && Auth.applyIssuedPatientPassword) {
+        await Auth.applyIssuedPatientPassword(panel.patientId, result.password);
+      }
       if (!result?.ok && result?.error && !result?.inviteUrl) throw new Error(result.error);
+      const issuedPassword = result?.password || password;
+      const username = result?.username || (includeCredentials ? to : "");
       state.linkPanel = {
         ...panel,
         busy: false,
-        notice: result.emailed
-          ? keepEmail
-            ? "Link sent. The email address has been kept on this record."
-            : "Link sent. The email address was not saved."
-          : null,
+        to: username || to,
+        password: includeCredentials ? issuedPassword : "",
+        notice: includeCredentials
+          ? result.emailed
+            ? "Link sent. The username and password below are in the email, so they can sign in at home."
+            : "The email was not sent. The username and password below are ready if you need to give them another way."
+          : result.emailed
+            ? keepEmail
+              ? "Link sent. The email address has been kept on this record."
+              : "Link sent. The email address was not saved."
+            : null,
         error: result.emailed ? null : result.error || "The link is ready, but the email was not sent.",
         inviteUrl: result.inviteUrl || "",
       };
-      if (!result.emailed && result.inviteUrl) state.linkPanel.mode = "qr";
+      if (!includeCredentials && !result.emailed && result.inviteUrl) state.linkPanel.mode = "qr";
     } catch (err) {
       state.linkPanel = { ...panel, busy: false, error: err.message || "Could not send the email." };
     }

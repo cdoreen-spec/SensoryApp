@@ -899,6 +899,16 @@ function deliveryChoiceButton(kind, sending) {
   return "Email";
 }
 
+function assignedPatientLinkActions(item) {
+  const patient = typeof patientAccountForAssessment === "function" ? patientAccountForAssessment(item) : null;
+  const practice = typeof Hospital !== "undefined" ? Hospital.rowActions(item) : [];
+  if (patient && patient.category !== "hospital") return practice;
+  return [
+    ...practice.filter((entry) => entry.value !== "email-questionnaire-link"),
+    ...deliveryEmailActions(item),
+  ];
+}
+
 function deliveryEmailActions(item) {
   const patient = patientAccountForAssessment(item);
   const choices = patient ? deliveryEmailChoices(patient) : [];
@@ -983,8 +993,8 @@ function patientInviteMessage(details) {
       "An account has been created for you at Soulful Sensory OT so you and your partner can each complete a sensory questionnaire.",
       "",
       "Each person opens their own link, then signs in with the email and password below. When both of you have finished, the combined report is built.",
-      details.password ? "This password was created for this questionnaire. Each partner uses it with their own link." : null,
-      details.password ? `Email: ${details.email || ""}` : null,
+      details.password ? "This password was created for this questionnaire. Each partner uses it with their own link. Type the username in the Email field." : null,
+      details.password ? `Username: ${details.email || ""}` : null,
       details.password ? `Password: ${details.password}` : null,
       "",
       details.expiresAt
@@ -1011,10 +1021,12 @@ function patientInviteMessage(details) {
     "An account has been created for you at Soulful Sensory OT so you can complete a sensory questionnaire.",
     details.questionnaireType ? `Questionnaire: ${details.questionnaireType}` : null,
     "",
-    "Open the link below, then sign in with the email and password in this message. Please do not forward it.",
+    details.password
+      ? "Open the link below, then sign in with the username and password in this message. Type the username in the Email field. Please do not forward it."
+      : "Open the link below, then sign in with the email and password in this message. Please do not forward it.",
     "This link is only for this questionnaire. The same email can be used again for another one.",
     details.password ? "This password was created only for you. Please do not share it." : null,
-    details.password ? `Email: ${details.email || ""}` : null,
+    details.password ? `Username: ${details.email || ""}` : null,
     details.password ? `Password: ${details.password}` : null,
     "",
     details.expiresAt ? `This invitation expires on ${details.expiresAt}.` : `This invitation expires after ${QUESTIONNAIRE_EXPIRY_DAYS} days.`,
@@ -1023,7 +1035,7 @@ function patientInviteMessage(details) {
     details.inviteUrl || "",
     "",
     details.password
-      ? "If the link does not work, go to the Soulful Sensory OT website and sign in with the email and password above."
+      ? "If the link does not work, go to the Soulful Sensory OT website and sign in with the username and password above. Type the username in the Email field."
       : "If the link does not work, ask your therapist to send a new one.",
     "",
     "Kind regards,",
@@ -1264,7 +1276,12 @@ function detailsFromAssessmentRecord(record) {
 }
 
 async function deliverPatientInviteEmail(details, { noticePrefix = "", freshPassword = false } = {}) {
-  const fresh = await credentialsForOutgoingInvite(details, { freshPassword });
+  const patient =
+    details?.userId && typeof Auth !== "undefined" && Auth.listUsers
+      ? Auth.listUsers().find((user) => user.id === details.userId)
+      : null;
+  const issuePassword = freshPassword || (patient && patient.category !== "hospital" && !details?.password);
+  const fresh = await credentialsForOutgoingInvite(details, { freshPassword: issuePassword });
   if (fresh?.error) {
     state.patientSendStatus = "error";
     state.patientSendError = fresh.error;
@@ -6341,10 +6358,7 @@ function renderDashboardAssessmentRow(item) {
         ${
           assigned
             ? renderDashboardRowActionSelect(rowId, [
-                ...(typeof Hospital !== "undefined"
-                  ? Hospital.rowActions(item).filter((entry) => entry.value !== "email-questionnaire-link")
-                  : []),
-                ...deliveryEmailActions(item),
+                ...assignedPatientLinkActions(item),
                 ...(whatsappPhoneDigits(summary.phone || item.demographics?.phone || "")
                   ? [{ value: "send-patient-whatsapp", label: "WhatsApp" }]
                   : []),
@@ -18625,6 +18639,7 @@ function bindEvents() {
       const tab = btn.dataset.tab;
       state.dashboardTab =
         tab === "preferences" ? "preferences" : tab === "create" ? "create" : "register";
+      state.linkPanel = null;
       state.prefsNotice = null;
       state.dashboardNotice = null;
       if (tab === "create") {
@@ -18639,6 +18654,7 @@ function bindEvents() {
     if (action === "create-another-patient") {
       resetPatientForm();
       state.createdPatient = null;
+      state.linkPanel = null;
       state.dashboardTab = "create";
       state.clinicianCopyStatus = null;
       state.patientSendStatus = null;
