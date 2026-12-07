@@ -238,6 +238,28 @@ function getClinicianEmail() {
   return getLiveSettings().clinicianEmail || "soulfulsensoryot@gmail.com";
 }
 
+function practiceNotifyEmail() {
+  return "soulfulsensoryot@gmail.com";
+}
+
+function screeningTherapistLabel(patientUserId) {
+  const users = typeof Auth !== "undefined" && Auth.listUsers ? Auth.listUsers() : [];
+  const sessionUser = typeof currentAuthUser === "function" ? currentAuthUser() : null;
+  const patient =
+    users.find((user) => user?.id && user.id === patientUserId) ||
+    (sessionUser?.role === "patient" ? sessionUser : null);
+  const creator = patient?.createdByUserId
+    ? users.find((user) => user?.id === patient.createdByUserId)
+    : null;
+  const name = String(creator?.name || patient?.createdByName || "").trim();
+  const email = String(creator?.email || patient?.createdByEmail || "").trim();
+  if (name || email) return [name, email].filter(Boolean).join(" · ");
+  if (sessionUser && sessionUser.role && sessionUser.role !== "patient") {
+    return [sessionUser.name, sessionUser.email].filter(Boolean).join(" · ");
+  }
+  return "";
+}
+
 function isPainPathwayEnabled() {
   return getLiveSettings().showPainPathway === true;
 }
@@ -1312,7 +1334,10 @@ async function emailArchivedReportToClinician(record) {
           "Questionnaire",
           [respondentLabel(record.respondent), lifeContextDisplay(record.lifeContext)].filter(Boolean).join(" · ") || "—",
         ],
-      ],
+        screeningTherapistLabel(record.patientUserId)
+          ? ["Therapist", screeningTherapistLabel(record.patientUserId)]
+          : null,
+      ].filter(Boolean),
     },
     {
       heading: "Total score",
@@ -1338,11 +1363,11 @@ async function emailArchivedReportToClinician(record) {
   });
   const intro = completionNoticeIntro();
   const profileBit = summary.overallLabel ? ` — ${summary.overallLabel}` : "";
-  state.dashboardNotice = `Sending the report to ${getClinicianEmail()}…`;
+  state.dashboardNotice = `Sending the report to ${practiceNotifyEmail()}…`;
   render();
   try {
     await sendViaGmailBackend({
-      to: getClinicianEmail(),
+      to: practiceNotifyEmail(),
       subject: `Completed: ${name} — Sensory screening${profileBit}`,
       message: formatCompletionEmailText(intro, sections),
       name,
@@ -1352,7 +1377,7 @@ async function emailArchivedReportToClinician(record) {
       reportUrl,
       summaryRecords: [summaryRecordForEmail(record)].filter(Boolean),
     });
-    state.dashboardNotice = `Report emailed to ${getClinicianEmail()}.`;
+    state.dashboardNotice = `Report emailed to ${practiceNotifyEmail()}.`;
   } catch (err) {
     const classified = classifyDeliveryError(err, "Could not email the report");
     state.dashboardNotice = classified.message;
@@ -1369,11 +1394,11 @@ async function emailOpenReportToClinician() {
     render();
     return;
   }
-  state.dashboardNotice = `Sending the report to ${getClinicianEmail()}…`;
+  state.dashboardNotice = `Sending the report to ${practiceNotifyEmail()}…`;
   render();
   try {
     await sendViaGmailBackend({
-      to: getClinicianEmail(),
+      to: practiceNotifyEmail(),
       subject: report.subject,
       message: report.text,
       name: assessmentCompleterName(),
@@ -1383,7 +1408,7 @@ async function emailOpenReportToClinician() {
       reportUrl: report.reportUrl,
       summaryRecords: summaryRecordsForOpenReport(),
     });
-    state.dashboardNotice = `Report emailed to ${getClinicianEmail()}.`;
+    state.dashboardNotice = `Report emailed to ${practiceNotifyEmail()}.`;
   } catch (err) {
     const classified = classifyDeliveryError(err, "Could not email the report");
     state.dashboardNotice = classified.message;
@@ -4243,7 +4268,6 @@ function shouldEmailResultsToClinician() {
   if (state.archiveReadOnly) return false;
   if (state.sampleReportPreview) return false;
   if (DELIVERY_PROVIDER === "none") return false;
-  if (!wantsNotification("completed")) return false;
   // Couple pathway emails once via the combined-report submit (last partner).
   if (state.respondent === "couple") return false;
   // Email the detailed sensory report for every finished adult / teen / parent screening
@@ -4941,6 +4965,12 @@ function buildResultsReport() {
       state.couplePartner === "b" ? "Partner 2" : "Partner 1",
     ]);
   }
+  const therapist = screeningTherapistLabel(
+    currentAuthUser()?.role === "patient"
+      ? currentAuthUser().id
+      : getAssessmentById(state.viewingArchivedId || state.inProgressAssessmentId)?.patientUserId
+  );
+  if (therapist) extraDetailRows.push(["Therapist", therapist]);
   const intro = completionNoticeIntro();
   const reportUrl = buildSavedReportUrl(state.viewingArchivedId || state.inProgressAssessmentId || "");
   const sections = completionEmailSections({ metrics, scores, demo, extraDetailRows, reportUrl });
@@ -5160,7 +5190,7 @@ async function sendResultsEmail(report) {
   let gmail = null;
   try {
     gmail = await sendViaGmailBackend({
-      to: getClinicianEmail(),
+      to: practiceNotifyEmail(),
       subject: payloadBase.subject,
       message: payloadBase.message,
       name: payloadBase.name,
@@ -5188,7 +5218,7 @@ async function sendResultsEmail(report) {
         access_key: WEB3FORMS_KEY,
         ...payloadBase,
         from_name: "Soulful Sensory Screening",
-        to: getClinicianEmail(),
+        to: practiceNotifyEmail(),
       }),
     });
     const data = await response.json().catch(() => null);
@@ -5216,16 +5246,16 @@ async function sendResultsEmail(report) {
     };
 
     try {
-      return await postFormSubmitJson(formSubmitPayload);
+      return await postFormSubmitJson(formSubmitPayload, practiceNotifyEmail());
     } catch (jsonErr) {
       if (jsonErr?.code === "formsubmit-activation") throw jsonErr;
       console.warn("FormSubmit JSON send failed, trying FormData…", jsonErr);
       try {
-        return await postFormSubmitFormData(formSubmitPayload);
+        return await postFormSubmitFormData(formSubmitPayload, practiceNotifyEmail());
       } catch (formDataErr) {
         if (formDataErr?.code === "formsubmit-activation") throw formDataErr;
         console.warn("FormSubmit FormData send failed, trying hidden form…", formDataErr);
-        return await postFormSubmitViaHiddenForm(formSubmitPayload);
+        return await postFormSubmitViaHiddenForm(formSubmitPayload, practiceNotifyEmail());
       }
     }
   }
@@ -5658,7 +5688,6 @@ function ensureCoupleCombinedSubmissionShape(session) {
 }
 
 function canOfferCoupleCombinedSubmit(session = null) {
-  if (!wantsNotification("completed")) return false;
   if (state.archiveReadOnly || state.sampleReportPreview) return false;
   if (DELIVERY_PROVIDER === "none") return false;
   const sess = session || (state.coupleId ? getCoupleSession(state.coupleId) : null);
@@ -5754,13 +5783,16 @@ function buildCoupleCombinedResultsReport(session = null) {
   const intro = partnerReports.length
     ? "Both partners have finished. A one-page summary of each partner’s sensory scores is attached. The link opens this report so you can read it, save it, or send the file."
     : "Both partners have finished. A one-page summary of each partner’s sensory scores is attached.";
+  const noticeRows = [
+    ["Partner 1", nameA],
+    ["Partner 2", nameB],
+  ];
+  const therapist = screeningTherapistLabel(sess?.patientUserId);
+  if (therapist) noticeRows.push(["Therapist", therapist]);
   const sections = [
     {
       heading: "Completion notice",
-      rows: [
-        ["Partner 1", nameA],
-        ["Partner 2", nameB],
-      ],
+      rows: noticeRows,
     },
   ];
   if (partnerReports.length) {
@@ -5801,7 +5833,7 @@ async function sendCoupleCombinedEmail(report) {
   };
 
   const gmail = await sendViaGmailBackend({
-    to: getClinicianEmail(),
+    to: practiceNotifyEmail(),
     subject: payloadBase.subject,
     message: payloadBase.message,
     name: payloadBase.name,
@@ -5824,7 +5856,7 @@ async function sendCoupleCombinedEmail(report) {
         access_key: WEB3FORMS_KEY,
         ...payloadBase,
         from_name: "Soulful Sensory Screening",
-        to: getClinicianEmail(),
+        to: practiceNotifyEmail(),
       }),
     });
     const data = await response.json().catch(() => null);
@@ -5854,16 +5886,16 @@ async function sendCoupleCombinedEmail(report) {
     };
 
     try {
-      return await postFormSubmitJson(formSubmitPayload);
+      return await postFormSubmitJson(formSubmitPayload, practiceNotifyEmail());
     } catch (jsonErr) {
       if (jsonErr?.code === "formsubmit-activation") throw jsonErr;
       console.warn("FormSubmit JSON send failed, trying FormData…", jsonErr);
       try {
-        return await postFormSubmitFormData(formSubmitPayload);
+        return await postFormSubmitFormData(formSubmitPayload, practiceNotifyEmail());
       } catch (formDataErr) {
         if (formDataErr?.code === "formsubmit-activation") throw formDataErr;
         console.warn("FormSubmit FormData send failed, trying hidden form…", formDataErr);
-        return await postFormSubmitViaHiddenForm(formSubmitPayload);
+        return await postFormSubmitViaHiddenForm(formSubmitPayload, practiceNotifyEmail());
       }
     }
   }
@@ -5935,16 +5967,12 @@ async function syncAndMaybeBuildCoupleReport() {
 }
 
 function ensureCoupleCombinedSubmitted({ force = false } = {}) {
-  if (!wantsNotification("completed")) return;
   if (!canOfferCoupleCombinedSubmit()) return;
   const session = ensureCoupleCombinedSubmissionShape(ensureCoupleSession());
-  if (session.combinedReportEmailedAt) {
-    session.combinedSubmission.status = "sent";
-    session.combinedSubmission.submittedAt = session.combinedReportEmailedAt;
-    session.combinedSubmission.error = null;
-    session.combinedSubmission.errorCode = null;
-    saveCoupleSession(session);
-    updateCoupleCombinedSubmissionUi();
+  if (session.combinedReportEmailedAt && session.combinedSubmission?.status === "sent") {
+    return;
+  }
+  if (session.combinedReportEmailedAt && session.combinedSubmission?.status === "pending") {
     return;
   }
   const sub = session.combinedSubmission;
@@ -5955,6 +5983,7 @@ function ensureCoupleCombinedSubmitted({ force = false } = {}) {
   sub.error = null;
   sub.errorCode = null;
   sub.submittedBy = state.couplePartner || sub.submittedBy || null;
+  session.combinedReportEmailedAt = new Date().toISOString();
   saveCoupleSession(session);
   updateCoupleCombinedSubmissionUi();
 
@@ -5967,6 +5996,7 @@ function ensureCoupleCombinedSubmitted({ force = false } = {}) {
     sub.status = "error";
     sub.error = classified.message;
     sub.errorCode = classified.code;
+    delete session.combinedReportEmailedAt;
     saveCoupleSession(session);
     updateCoupleCombinedSubmissionUi();
     return;
@@ -5990,6 +6020,7 @@ function ensureCoupleCombinedSubmitted({ force = false } = {}) {
       latest.combinedSubmission.status = "error";
       latest.combinedSubmission.error = classified.message;
       latest.combinedSubmission.errorCode = classified.code;
+      delete latest.combinedReportEmailedAt;
       saveCoupleSession(latest);
       updateCoupleCombinedSubmissionUi();
     });
@@ -6379,10 +6410,10 @@ function prefsChoice(name, value, checked, title, hint) {
   `;
 }
 
-function prefsCheck(key, checked, title, hint) {
+function prefsCheck(key, checked, title, hint, locked = false) {
   return `
     <label class="prefs-choice">
-      <input type="checkbox" data-pref-notify="${escapeHtml(key)}" ${checked ? "checked" : ""} />
+      <input type="checkbox" data-pref-notify="${escapeHtml(key)}" ${checked ? "checked" : ""} ${locked ? "disabled" : ""} />
       <span>
         <strong>${escapeHtml(title)}</strong>
         <em>${escapeHtml(hint)}</em>
@@ -6660,9 +6691,9 @@ function renderTherapistPreferences() {
       <fieldset class="prefs-section">
         <legend>Notification preferences</legend>
         <p class="prefs-hint">
-          Completed reports and reminders are emailed from <strong>soulfulsensoryot@gmail.com</strong> to <strong>${escapeHtml(getClinicianEmail())}</strong>.
+          A completion notice is always emailed to <strong>soulfulsensoryot@gmail.com</strong> when any sensory questionnaire is finished, including one sent by another therapist. The other choices below apply on this device.
         </p>
-        ${prefsCheck("completed", notes.completed !== false, "Completed questionnaire", "Send the detailed report when an adult, teen, parent, or combined couple screening is finished.")}
+        ${prefsCheck("completed", true, "Completed questionnaire", "Always sent to soulfulsensoryot@gmail.com. This cannot be turned off.", true)}
         ${prefsCheck("incomplete", notes.incomplete !== false, "Incomplete questionnaire", "Notify when someone starts a screening and it is saved as in progress.")}
         ${prefsCheck("expiring", notes.expiring !== false, "Expiring or expired questionnaire", "Remind you in the last three days before an incomplete screening expires, and if it has already expired.")}
         ${prefsCheck("downloaded", notes.downloaded !== false, "Report downloaded or printed", "Notify when a sensory report is printed or downloaded.")}

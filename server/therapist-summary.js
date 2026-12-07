@@ -829,35 +829,59 @@ function coupleScorePages(records) {
   return buildSummaryPages(couple.slice(0, 2));
 }
 
+function coupleSenseRow(sense, language) {
+  const mark = Math.max(0, Math.min(100, Number(sense.mark) || 50));
+  const tone = sense.tone === "low" || sense.tone === "high" ? sense.tone : "medium";
+  const key = sense.sense || "everyday";
+  return `<li class="sense sense--${key} tone-${tone}">
+    <div class="sense-top"><span>${escapeHtml(sense.name)}</span><b class="score score--${tone}">${escapeHtml(
+      coupleScoreWord(sense, language)
+    )}</b></div>
+    <div class="track" aria-hidden="true"><i style="left:${mark}%"></i></div>
+  </li>`;
+}
+
+function couplePartnerCard(page, index, language, copy) {
+  const side = index === 0 ? "a" : "b";
+  const who = language === "af" ? `Vennoot ${index + 1}` : `Partner ${index + 1}`;
+  const initial = escapeHtml(String(page.name || "").trim().charAt(0) || "•");
+  const rows = page.senses.map((sense) => coupleSenseRow(sense, language)).join("");
+  return `<section class="partner partner--${side}">
+    <div class="who">
+      <span class="monogram" aria-hidden="true">${initial}</span>
+      <div>
+        <p class="role">${escapeHtml(who)}</p>
+        <h2>${escapeHtml(page.name)}</h2>
+      </div>
+    </div>
+    <p class="trail trail--${escapeHtml(page.trail.id)}">
+      <em>${escapeHtml(copy.trailLabel)}</em>
+      <b>${escapeHtml(page.trail.name)}</b>
+      <span>${escapeHtml(page.trail.meaning)}</span>
+    </p>
+    <ul>${rows}</ul>
+  </section>`;
+}
+
 function renderCoupleScoreSummaryHtml(records) {
   const pages = coupleScorePages(records);
   if (pages.length < 2) return "";
   const lang = pages[0].language === "af" ? "af" : "en";
   const copy = copyFor(lang);
   const title = pages.map((page) => page.name).join(" & ");
-  const columns = pages
-    .map((page) => {
-      const rows = page.senses
-        .map(
-          (sense) => `<li><span>${escapeHtml(sense.name)}</span><b class="score score--${escapeHtml(
-            sense.tone || "medium"
-          )}">${escapeHtml(coupleScoreWord(sense, lang))}</b></li>`
-        )
-        .join("");
-      return `<section class="partner">
-        <h2>${escapeHtml(page.name)}</h2>
-        <p class="trail trail--${escapeHtml(page.trail.id)}"><em>${escapeHtml(copy.trailLabel)}</em> <b>${escapeHtml(
-          page.trail.name
-        )}</b></p>
-        <ul>${rows}</ul>
-      </section>`;
-    })
-    .join("");
+  const low = coupleScoreWord({ tone: "low" }, lang);
+  const mid = coupleScoreWord({ tone: "medium" }, lang);
+  const high = coupleScoreWord({ tone: "high" }, lang);
+  const columns = pages.map((page, index) => couplePartnerCard(page, index, lang, copy)).join("");
   return `<!DOCTYPE html>
 <html lang="${lang}">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(title)} — ${escapeHtml(copy.kicker)}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet" />
   <style>
     @page { size: A4 portrait; margin: 0; }
     * { box-sizing: border-box; }
@@ -865,61 +889,142 @@ function renderCoupleScoreSummaryHtml(records) {
     body {
       background: #e4ece3;
       color: #2a332c;
-      font-family: "Segoe UI", Helvetica, Arial, sans-serif;
+      font-family: "Source Sans 3", "Segoe UI", Helvetica, Arial, sans-serif;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
+    .a4 { width: 210mm; height: 297mm; margin: 0 auto; overflow: hidden; }
     .sheet {
+      display: flex;
+      flex-direction: column;
       width: 210mm;
       height: 297mm;
       margin: 0 auto;
-      padding: 12mm 14mm 10mm;
-      background: #fffcf8;
+      padding: 9mm 11mm 8mm;
+      background:
+        radial-gradient(circle at 100% 0%, rgba(123, 158, 135, 0.16), transparent 28%),
+        #fffcf8;
       border-top: 6px solid #244b38;
       overflow: hidden;
       page-break-after: avoid;
-      break-after: avoid;
+      break-after: avoid-page;
     }
-    .letterhead { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px solid #d7e0d4; }
-    .logo { width: 16mm; height: 16mm; object-fit: cover; border-radius: 2px; }
-    .practice-name { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 15px; color: #244b38; }
-    .practice-line { margin: 1px 0 0; color: #5c675e; font-size: 11px; }
-    h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 26px; font-weight: 400; color: #244b38; }
-    .meta { margin: 6px 0 0; color: #5c675e; font-size: 13px; }
-    .partners { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 16px; }
-    .partner { padding: 12px 12px 8px; background: #fff; border: 1px solid #e1e8df; border-top: 4px solid #244b38; }
-    .partner h2 { margin: 0 0 8px; font-family: Georgia, "Times New Roman", serif; font-size: 18px; font-weight: 400; color: #244b38; }
-    .trail { margin: 0 0 10px; font-size: 13px; color: #3d4a40; }
-    .trail em { font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #5c675e; }
-    .trail b { font-weight: 700; color: #244b38; }
-    ul { list-style: none; margin: 0; padding: 0; }
-    li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid #e7eee6; font-size: 13px; }
-    .score { flex: none; min-width: 78px; text-align: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
-    .score--low { color: #244b38; background: #e5f0e8; }
+    .letterhead { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid #d7e0d4; }
+    .logo { width: 16mm; height: 16mm; object-fit: cover; border-radius: 2px; flex: none; }
+    .practice-name { margin: 0; font-family: "Libre Baskerville", Georgia, "Times New Roman", serif; font-size: 15px; line-height: 1.2; color: #244b38; }
+    .practice-line { margin: 1px 0 0; color: #5c675e; font-size: 11px; line-height: 1.35; }
+    .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
+    h1 { margin: 0; font-family: "Libre Baskerville", Georgia, "Times New Roman", serif; font-size: 24px; font-weight: 400; line-height: 1.15; color: #244b38; }
+    .meta { margin: 5px 0 0; color: #5c675e; font-size: 13px; }
+    .kicker { margin: 0; padding: 6px 11px; border: 1px solid #c9d7c8; border-radius: 999px; color: #365b46; background: #f3f7f2; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+    .ornament { margin: 2px 0 0; line-height: 0; }
+    .ornament svg { display: block; width: 100%; height: 6.5mm; }
+    .legend { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; color: #5c675e; font-size: 11px; font-weight: 600; }
+    .swatch { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .swatch--low { background: #3f6a52; }
+    .swatch--medium { background: #3d5f84; margin-left: 8px; }
+    .swatch--high { background: #8a4a42; margin-left: 8px; }
+    .partners { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; align-items: start; }
+    .partner { padding: 12px 14px 6px; background: #fff; border: 1px solid #e1e8df; border-top: 4px solid #244b38; border-radius: 12px; }
+    .partner--b { border-top-color: #8a6a3b; background: #fffdf9; }
+    .who { display: flex; align-items: center; gap: 10px; }
+    .monogram { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #244b38; color: #fffcf8; font-family: "Libre Baskerville", Georgia, serif; font-size: 16px; }
+    .partner--b .monogram { background: #8a6a3b; }
+    .role { margin: 0; color: #6b756c; font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+    .partner h2 { margin: 1px 0 0; font-family: "Libre Baskerville", Georgia, "Times New Roman", serif; font-size: 17px; font-weight: 400; line-height: 1.2; color: #244b38; }
+    .trail { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 8px 0 2px; padding: 6px 8px; background: #f6f3ec; border-radius: 8px; border-left: 3px solid #7b9e72; }
+    .trail--observer { border-left-color: #6d8f9e; background: #f3f6f8; }
+    .trail--explorer { border-left-color: #c4a36a; background: #f8f4ec; }
+    .trail em { flex: none; font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #5c675e; }
+    .trail b { flex: none; font-family: "Libre Baskerville", Georgia, serif; font-size: 13px; font-weight: 400; color: #244b38; }
+    .trail span { flex-basis: 100%; color: #3d4a40; font-size: 12px; line-height: 1.35; }
+    ul { list-style: none; margin: 8px 0 0; padding: 0; }
+    .sense { padding: 7px 0 8px; border-top: 1px solid #e7eee6; }
+    .sense-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .sense-top span { font-size: 13px; color: #244b38; }
+    .sense-top span::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #6a9e8f; vertical-align: 1px; }
+    .sense--tactile .sense-top span::before { background: #7b9e72; }
+    .sense--movement .sense-top span::before { background: #8faf7a; }
+    .sense--visual .sense-top span::before { background: #6d9494; }
+    .sense--smell .sense-top span::before { background: #a8926a; }
+    .sense--everyday .sense-top span::before { background: #5f8269; }
+    .score { flex: none; min-width: 76px; text-align: center; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+    .score--low { color: #3f6a52; background: #e5f0e8; }
     .score--medium { color: #3d5f84; background: #e7eef6; }
     .score--high { color: #8a4a42; background: #f6eee9; }
-    .foot { margin-top: 16px; color: #5c675e; font-size: 12px; font-style: italic; }
+    .track { position: relative; height: 3px; margin: 4px 2px 0; border-radius: 999px; background: linear-gradient(90deg, #c5d9cb, #d5e0ea 50%, #edd9d4); }
+    .track i { position: absolute; top: -3px; width: 9px; height: 9px; margin-left: -5px; border: 2px solid #fff; border-radius: 50%; background: #3d5f84; box-shadow: 0 0 0 1px #3d5f84; }
+    .tone-low .track i { background: #3f6a52; box-shadow: 0 0 0 1px #3f6a52; }
+    .tone-high .track i { background: #8a4a42; box-shadow: 0 0 0 1px #8a4a42; }
+    .closing { margin-top: 14px; }
+    .foot { display: flex; justify-content: space-between; gap: 16px; margin: 0 2px; font-family: "Libre Baskerville", Georgia, serif; font-size: 11px; font-style: italic; line-height: 1.4; color: #5c675e; }
+    .foot p { margin: 0; }
     @media screen {
-      body { padding: 24px 12px 40px; }
-      .sheet { width: min(210mm, 100%); height: auto; overflow: visible; }
-    }
-    @media screen and (max-width: 720px) {
-      .partners { grid-template-columns: 1fr; }
+      html, body { height: 100%; }
+      body { display: flex; align-items: flex-start; justify-content: center; padding: 12px; overflow: hidden; }
+      .sheet { box-shadow: 0 18px 50px rgba(36, 75, 56, 0.14); }
     }
     @media print {
-      html, body { background: #fff; }
-      .sheet { box-shadow: none; width: 210mm; height: 297mm; overflow: hidden; }
+      html, body { width: 210mm; height: 297mm; margin: 0; padding: 0; overflow: hidden; background: #fff; display: block; }
+      .a4 { width: 210mm; height: 297mm; margin: 0; overflow: hidden; }
+      .sheet { zoom: 1; box-shadow: none; width: 210mm; height: 297mm; overflow: hidden; }
     }
   </style>
 </head>
 <body>
+  <div class="a4">
   <article class="sheet">
     ${letterheadHtml()}
-    <h1>${escapeHtml(title)}</h1>
-    <p class="meta">${escapeHtml(copy.respondent.couple)} · ${escapeHtml(copy.systems)}</p>
+    <header class="top">
+      <div>
+        <h1>${escapeHtml(title)}</h1>
+        <p class="meta">${escapeHtml(copy.respondent.couple)} · ${escapeHtml(copy.systems)}</p>
+      </div>
+      <p class="kicker">${escapeHtml(copy.kicker)}</p>
+    </header>
+    ${ornament("flower")}
+    <p class="legend"><i class="swatch swatch--low"></i>${escapeHtml(low)}<i class="swatch swatch--medium"></i>${escapeHtml(mid)}<i class="swatch swatch--high"></i>${escapeHtml(high)}</p>
     <div class="partners">${columns}</div>
-    <p class="foot">${escapeHtml(copy.foot)}</p>
+    <div class="closing">
+      ${ornament("leaves")}
+      <footer class="foot">
+        <p>${escapeHtml(copy.foot)}</p>
+        ${practiceDetails().email ? `<p>${escapeHtml(practiceDetails().email)}</p>` : ""}
+      </footer>
+    </div>
   </article>
+  </div>
+  <script>
+    (function () {
+      var frame = document.querySelector(".a4");
+      var sheet = document.querySelector(".sheet");
+      function fit() {
+        if (window.matchMedia("print").matches) {
+          sheet.style.zoom = "1";
+          frame.style.width = "";
+          frame.style.height = "";
+          return;
+        }
+        sheet.style.zoom = "1";
+        var naturalW = sheet.offsetWidth;
+        var naturalH = sheet.offsetHeight;
+        var scale = Math.min(1, (window.innerWidth - 28) / naturalW, (window.innerHeight - 28) / naturalH);
+        if (!isFinite(scale) || scale <= 0) scale = 1;
+        sheet.style.zoom = String(scale);
+        frame.style.width = Math.ceil(naturalW * scale) + "px";
+        frame.style.height = Math.ceil(naturalH * scale) + "px";
+      }
+      window.addEventListener("resize", fit);
+      window.addEventListener("beforeprint", function () {
+        sheet.style.zoom = "1";
+        frame.style.width = "";
+        frame.style.height = "";
+      });
+      window.addEventListener("afterprint", fit);
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+      fit();
+    })();
+  </script>
 </body>
 </html>`;
 }
