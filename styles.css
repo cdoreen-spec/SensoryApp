@@ -17984,6 +17984,13 @@ body.is-dashboard .site-footer {
   gap: 0.85rem 1rem;
 }
 
+.auth__field[hidden],
+.patient-create__grid[hidden],
+[data-private-fields][hidden],
+[data-hospital-fields][hidden] {
+  display: none !important;
+}
+
 .patient-create__form .auth__field textarea {
   min-height: 6.5rem;
   resize: vertical;

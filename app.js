@@ -684,14 +684,14 @@ function createAssignedAssessment(user) {
     coupleId: null,
     couplePartner: null,
     demographics: {
-      name: user.clientCode || fullName,
+      name: user.category === "hospital" && user.clientCode ? user.clientCode : fullName,
       age: user.age || "",
       email: user.emailKept ? user.email || "" : "",
       occupation: "",
       parentName: "",
       partnerName: "",
       phone: user.phone || "",
-      clientCode: user.clientCode || "",
+      clientCode: user.category === "hospital" ? user.clientCode || "" : "",
     },
     reasonForReferral: user.reasonForReferral || "",
     answers: emptyAnswers(),
@@ -705,8 +705,8 @@ function createAssignedAssessment(user) {
     patientUserId: user.id,
     step: 1,
     summary: {
-      patientName: user.clientCode || fullName,
-      clientCode: user.clientCode || "",
+      patientName: user.category === "hospital" && user.clientCode ? user.clientCode : fullName,
+      clientCode: user.category === "hospital" ? user.clientCode || "" : "",
       firstName: user.firstName || firstName,
       surname: user.surname || surname,
       parentName: "",
@@ -6397,7 +6397,7 @@ function renderDashboard() {
             <input
               type="search"
               data-dashboard-search
-              placeholder="Search client code or status…"
+              placeholder="Search name, client code, or status…"
               value="${escapeHtml(state.dashboardSearch || "")}"
             />
           </label>
@@ -18856,7 +18856,11 @@ function bindEvents() {
       state.patientSendStatus = null;
       state.patientSendError = null;
       state.clinicianCopyStatus = null;
-      state.dashboardNotice = `${result.user.clientCode || assignedPatientFullName(result.user)} is added. Start in session, email a link, or show the QR code.`;
+      state.dashboardNotice = `${
+        result.user.category === "hospital" && result.user.clientCode
+          ? result.user.clientCode
+          : assignedPatientFullName(result.user)
+      } is added. Start in session, email a link, or show the QR code.`;
       resetPatientForm();
       render({ scrollToTop: true });
       return;

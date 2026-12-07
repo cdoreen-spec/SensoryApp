@@ -622,32 +622,38 @@ async function createPatientAccount({
     return { ok: false, error: "Sign in as a therapist to create a patient account." };
   }
 
-  const code = normaliseClientCode(clientCode);
   const isAdmin = actor.role === AUTH_ROLES.admin;
   const patientCategory = !isAdmin || category === "hospital" ? "hospital" : "private";
-  const keepEmail = patientCategory === "private" && emailKept === true;
-  const trimmedFirst = patientCategory === "private" ? String(firstName || "").trim() : "";
-  const trimmedSurname = patientCategory === "private" ? String(surname || "").trim() : "";
+  const hospital = patientCategory === "hospital";
+  const code = hospital ? normaliseClientCode(clientCode) : "";
+  const keepEmail = !hospital && emailKept === true;
+  const trimmedFirst = hospital ? "" : String(firstName || "").trim();
+  const trimmedSurname = hospital ? "" : String(surname || "").trim();
   const fullName = [trimmedFirst, trimmedSurname].filter(Boolean).join(" ");
   const normalizedEmail = keepEmail ? normalizeEmail(email) : "";
-  const trimmedPhone = patientCategory === "private" ? String(phone || "").trim() : "";
+  const trimmedPhone = hospital ? "" : String(phone || "").trim();
   const trimmedAge = String(age || "").trim();
-  const trimmedReason = patientCategory === "private" ? String(reasonForReferral || "").trim() : "";
+  const trimmedReason = hospital ? "" : String(reasonForReferral || "").trim();
   const type = String(questionnaireType || "").trim();
   const resolved = resolveQuestionnaireAssignment(type, lifeContext);
   if (!resolved) {
     return { ok: false, error: "Please choose a questionnaire." };
   }
-  if (!/^[A-Z0-9][A-Z0-9-]{1,31}$/.test(code)) {
-    return { ok: false, error: "Enter a client code such as MHF-0142. Use letters, numbers and hyphens." };
+  if (hospital) {
+    if (!/^[A-Z0-9][A-Z0-9-]{1,31}$/.test(code)) {
+      return { ok: false, error: "Enter a client code such as MHF-0142. Use letters, numbers and hyphens." };
+    }
+    const duplicate = getUsers().find(
+      (entry) =>
+        entry.role === AUTH_ROLES.patient &&
+        entry.category === "hospital" &&
+        normaliseClientCode(entry.clientCode) === code &&
+        entry.status !== AUTH_STATUS.disabled
+    );
+    if (duplicate) return { ok: false, error: "That client code is already in use." };
+  } else if (!trimmedFirst) {
+    return { ok: false, error: "Please enter the patient’s name." };
   }
-  const duplicate = getUsers().find(
-    (entry) =>
-      entry.role === AUTH_ROLES.patient &&
-      normaliseClientCode(entry.clientCode) === code &&
-      entry.status !== AUTH_STATUS.disabled
-  );
-  if (duplicate) return { ok: false, error: "That client code is already in use." };
   if (keepEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
     return { ok: false, error: "Enter a valid email address, or leave it blank." };
   }

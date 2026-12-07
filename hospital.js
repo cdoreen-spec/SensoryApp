@@ -75,13 +75,30 @@ const Hospital = (() => {
     });
   }
 
+  function isHospitalPatient(patient, item) {
+    if (patient?.category === "hospital") return true;
+    if (patient) return false;
+    return item?.category === "hospital";
+  }
+
   function displayCode(patient, item) {
+    if (!isHospitalPatient(patient, item)) return "";
     return (
       patient?.clientCode ||
       item?.summary?.clientCode ||
       item?.demographics?.clientCode ||
       ""
     );
+  }
+
+  function patientIdentity(patient) {
+    if (patient?.category === "hospital" && patient.clientCode) {
+      return { hospital: true, label: `Client code ${patient.clientCode}`, short: patient.clientCode };
+    }
+    const name =
+      [patient?.firstName, patient?.surname].filter(Boolean).join(" ").trim() ||
+      String(patient?.name || "").trim();
+    return { hospital: false, label: name || "Patient", short: name || "Patient" };
   }
 
   function rememberPatient(user) {
@@ -151,7 +168,7 @@ const Hospital = (() => {
     if (bar) {
       bar.hidden = !active;
       const code = bar.querySelector("[data-kiosk-code]");
-      if (code) code.textContent = state.kioskCode ? `Client code ${state.kioskCode}` : "Questionnaire";
+      if (code) code.textContent = state.kioskLabel || (state.kioskCode ? `Client code ${state.kioskCode}` : "Questionnaire");
     }
     if (!active) return;
     const away =
@@ -271,9 +288,14 @@ const Hospital = (() => {
     state.kiosk = true;
     state.kioskFinishing = false;
     state.kioskPatientId = patientId;
-    state.kioskCode = sessionUser?.clientCode || patient.clientCode || "";
+    const identity = patientIdentity(sessionUser || patient);
+    state.kioskCode = identity.hospital ? identity.short : "";
+    state.kioskLabel = identity.label;
     try {
-      sessionStorage.setItem(KIOSK_KEY, JSON.stringify({ patientId, clientCode: state.kioskCode }));
+      sessionStorage.setItem(
+        KIOSK_KEY,
+        JSON.stringify({ patientId, clientCode: state.kioskCode, label: state.kioskLabel })
+      );
     } catch (_) {
       /* ignore */
     }
@@ -297,7 +319,8 @@ const Hospital = (() => {
     }
     state.kiosk = true;
     state.kioskPatientId = saved.patientId;
-    state.kioskCode = saved.clientCode || user.clientCode || "";
+    state.kioskCode = saved.clientCode || "";
+    state.kioskLabel = saved.label || (state.kioskCode ? `Client code ${state.kioskCode}` : patientIdentity(user).label);
     if (state.view === "home" || state.view === "dashboard" || state.view === "login") {
       if (typeof applyPatientAssignment === "function") applyPatientAssignment(user);
       if (typeof startAssignedQuestionnaire === "function") startAssignedQuestionnaire();
@@ -321,14 +344,14 @@ const Hospital = (() => {
       <section class="dashboard__panel patient-create" aria-labelledby="create-patient-heading">
         <h2 id="create-patient-heading" class="dashboard__panel-title">Add a patient</h2>
         <p class="prefs-lead">
-          Enter a client code instead of a name. Choose the questionnaire. A link expires after ${linkDays()} days, and it also expires once the questionnaire is finished.
+          Private patients are added by name. Hospital patients are added by a client code, such as MHF-0142, instead of a name. A link expires after ${linkDays()} days, and it also expires once the questionnaire is finished.
         </p>
         ${state.patientFormError ? `<p class="error-banner" role="alert">${escapeHtml(state.patientFormError)}</p>` : ""}
         <form class="patient-create__form" data-patient-form>
           <div class="patient-create__grid">
-            <label class="auth__field">
+            <label class="auth__field" data-hospital-fields ${category === "hospital" ? "" : "hidden"}>
               <span>Client code</span>
-              <input type="text" name="clientCode" data-patient-field="clientCode" autocomplete="off" required placeholder="MHF-0142" value="${escapeHtml(form.clientCode || "")}" />
+              <input type="text" name="clientCode" data-patient-field="clientCode" autocomplete="off" placeholder="MHF-0142" value="${escapeHtml(form.clientCode || "")}" ${category === "hospital" ? "required" : "disabled"} />
             </label>
             <label class="auth__field">
               <span>Questionnaire</span>
@@ -353,25 +376,25 @@ const Hospital = (() => {
                 </fieldset>
                 <div class="patient-create__grid" data-private-fields ${category === "private" ? "" : "hidden"}>
                   <label class="auth__field">
-                    <span>Name (optional)</span>
-                    <input type="text" name="firstName" autocomplete="off" value="${escapeHtml(form.firstName || "")}" />
+                    <span>Name</span>
+                    <input type="text" name="firstName" autocomplete="off" value="${escapeHtml(form.firstName || "")}" ${category === "private" ? "required" : "disabled"} />
                   </label>
                   <label class="auth__field">
                     <span>Surname (optional)</span>
-                    <input type="text" name="surname" autocomplete="off" value="${escapeHtml(form.surname || "")}" />
+                    <input type="text" name="surname" autocomplete="off" value="${escapeHtml(form.surname || "")}" ${category === "private" ? "" : "disabled"} />
                   </label>
                   <label class="auth__field">
                     <span>Phone (optional)</span>
-                    <input type="tel" name="phone" autocomplete="off" value="${escapeHtml(form.phone || "")}" />
+                    <input type="tel" name="phone" autocomplete="off" value="${escapeHtml(form.phone || "")}" ${category === "private" ? "" : "disabled"} />
                   </label>
                   <label class="auth__field">
                     <span>Age (optional)</span>
-                    <input type="text" name="age" inputmode="numeric" maxlength="3" value="${escapeHtml(form.age || "")}" />
+                    <input type="text" name="age" inputmode="numeric" maxlength="3" value="${escapeHtml(form.age || "")}" ${category === "private" ? "" : "disabled"} />
                   </label>
                 </div>
                 <label class="auth__field" data-private-fields ${category === "private" ? "" : "hidden"}>
                   <span>Reason for referral (optional)</span>
-                  <textarea name="reasonForReferral" rows="3">${escapeHtml(form.reasonForReferral || "")}</textarea>
+                  <textarea name="reasonForReferral" rows="3" ${category === "private" ? "" : "disabled"}>${escapeHtml(form.reasonForReferral || "")}</textarea>
                 </label>`
               : `<input type="hidden" name="patient-category" value="hospital" />
                 <p class="prefs-hint">Hospital patients are stored under the client code. Name and phone are not collected here.</p>`
@@ -388,15 +411,16 @@ const Hospital = (() => {
   }
 
   function renderCreated(details) {
-    const code = details.clientCode || details.name || "Patient";
+    const hospital = details.category === "hospital";
+    const label = hospital ? details.clientCode || "Patient" : details.name || "Patient";
     return `
       <section class="dashboard__panel patient-create" aria-labelledby="patient-created-heading">
         <h2 id="patient-created-heading" class="dashboard__panel-title">Patient added</h2>
         <p class="prefs-lead">
-          ${escapeHtml(code)} is ready. Start the questionnaire on this device, email a link, or show a QR code. The link expires after ${linkDays()} days.
+          ${escapeHtml(label)} is ready. Start the questionnaire on this device, email a link, or show a QR code. The link expires after ${linkDays()} days.
         </p>
         <dl class="patient-create__details">
-          <div><dt>Client code</dt><dd>${escapeHtml(code)}</dd></div>
+          <div><dt>${hospital ? "Client code" : "Name"}</dt><dd>${escapeHtml(label)}</dd></div>
           <div><dt>Questionnaire</dt><dd>${escapeHtml(details.questionnaireType || "—")}</dd></div>
           <div><dt>Seen at</dt><dd>${details.category === "hospital" ? "Hospital" : "Private practice"}</dd></div>
         </dl>
@@ -635,7 +659,7 @@ const Hospital = (() => {
     printHtmlDocument(
       "Questionnaire",
       `<h1>Soulful Sensory OT</h1>
-       <p class="meta">Client code <strong>${escapeHtml(patient.clientCode || patient.name || "")}</strong> · ${escapeHtml(pack.title)}</p>
+       <p class="meta"><strong>${escapeHtml(patientIdentity(patient).label)}</strong> · ${escapeHtml(pack.title)}</p>
        <p>Answer yes or no. There are no right or wrong answers. This questionnaire does not make a diagnosis.</p>
        ${blocks}`
     );
@@ -666,7 +690,7 @@ const Hospital = (() => {
     return `
       <section class="dashboard__panel paper-entry" aria-labelledby="paper-entry-heading">
         <h2 id="paper-entry-heading" class="dashboard__panel-title">Enter paper answers</h2>
-        <p class="prefs-lead">Client code ${escapeHtml(patient.clientCode || patient.name)}. ${escapeHtml(pack.title)}. These answers are scored in the same way as the on-screen questionnaire.</p>
+        <p class="prefs-lead">${escapeHtml(patientIdentity(patient).label)}. ${escapeHtml(pack.title)}. These answers are scored in the same way as the on-screen questionnaire.</p>
         ${state.paperError ? `<p class="error-banner" role="alert">${escapeHtml(state.paperError)}</p>` : ""}
         <form data-paper-form data-patient-id="${escapeHtml(patient.id)}">
           ${sections}
@@ -709,7 +733,7 @@ const Hospital = (() => {
     state.inProgressAssessmentId = existing?.id || patient.assessmentId || null;
     state.demographics = {
       ...(state.demographics || {}),
-      name: patient.clientCode || patient.name || "",
+      name: patientIdentity(patient).short || patient.name || "",
       age: patient.age || "",
       email: patient.emailKept ? patient.email || "" : "",
     };
@@ -720,10 +744,12 @@ const Hospital = (() => {
     if (saved) {
       saved.patientUserId = patient.id;
       saved.summary = saved.summary || {};
-      saved.summary.clientCode = patient.clientCode || "";
-      saved.summary.patientName = patient.clientCode || saved.summary.patientName;
+      const identity = patientIdentity(patient);
+      saved.summary.clientCode = identity.hospital ? patient.clientCode : "";
+      saved.summary.patientName = identity.short || saved.summary.patientName;
       saved.demographics = saved.demographics || {};
-      saved.demographics.clientCode = patient.clientCode || "";
+      saved.demographics.name = identity.short || saved.demographics.name;
+      saved.demographics.clientCode = identity.hospital ? patient.clientCode : "";
       writeAssessments(items);
       if (Auth.setPatientAssessmentId) Auth.setPatientAssessmentId(patient.id, saved.id);
       if (Auth.markPatientScreeningComplete) Auth.markPatientScreeningComplete(patient.id);
@@ -733,7 +759,7 @@ const Hospital = (() => {
     state.paperError = null;
     state.view = "dashboard";
     state.dashboardTab = "register";
-    state.dashboardNotice = `${patient.clientCode || "Patient"} has been scored from the paper answers.`;
+    state.dashboardNotice = `${patientIdentity(patient).short} has been scored from the paper answers.`;
     if (saved && typeof applyAssessmentRecord === "function") {
       applyAssessmentRecord(saved, { reportLength: REPORT_LENGTH.full });
     }
@@ -880,7 +906,7 @@ const Hospital = (() => {
       printHtmlDocument(
         "Questionnaire link",
         `<h1>Soulful Sensory OT</h1>
-         <p class="meta">Client code <strong>${escapeHtml(patient?.clientCode || "")}</strong></p>
+         <p class="meta"><strong>${escapeHtml(patient ? patientIdentity(patient).label : "")}</strong></p>
          <p>Scan this code, or type the link, to open the questionnaire.</p>
          <div class="qr">${qrMarkup(url)}</div>
          <p>${escapeHtml(url)}</p>`
@@ -1018,9 +1044,20 @@ const Hospital = (() => {
 
   document.addEventListener("change", (event) => {
     if (!event.target.matches('input[name="patient-category"]')) return;
-    const show = event.target.value === "private";
+    const hospital = event.target.value === "hospital";
     document.querySelectorAll("[data-private-fields]").forEach((el) => {
-      el.hidden = !show;
+      el.hidden = hospital;
+      el.querySelectorAll("input, textarea").forEach((input) => {
+        input.disabled = hospital;
+        if (input.name === "firstName") input.required = !hospital;
+      });
+    });
+    document.querySelectorAll("[data-hospital-fields]").forEach((el) => {
+      el.hidden = !hospital;
+      el.querySelectorAll("input").forEach((input) => {
+        input.disabled = !hospital;
+        input.required = hospital;
+      });
     });
   });
 

@@ -208,11 +208,9 @@ function migratePractice(state) {
       user.emailKept = Boolean(normalizeEmail(user.email));
       changed = true;
     }
-    if (!user.clientCode) {
-      const legacy = String(user.name || "").trim();
-      if (legacy && user.emailKept) {
-        /* Keep the existing name. No invented client code. */
-      }
+    if (user.category !== "hospital" && user.clientCode) {
+      user.clientCode = "";
+      changed = true;
     }
     if ((user.screeningCompletedAt || user.linkConsumedAt) && user.inviteToken) {
       user.linkConsumedAt = user.linkConsumedAt || user.screeningCompletedAt || new Date().toISOString();
@@ -483,6 +481,7 @@ function mergeUserFields(current, incoming, id) {
       merged.linkConsumedAt = current.linkConsumedAt || current.screeningCompletedAt || merged.linkConsumedAt;
       merged.inviteToken = "";
     }
+    if (patientCategory(merged) !== "hospital") merged.clientCode = "";
   }
   enforceSingleAdmin(merged);
   return merged;
@@ -517,6 +516,7 @@ function mergeUsers(serverUsers, localUsers) {
     if (isPatientUser(user)) {
       stored = { ...user };
       if (stored.category !== "hospital" && stored.category !== "private") stored.category = "private";
+      if (stored.category !== "hospital") stored.clientCode = "";
       if (!Array.isArray(stored.grantedTherapistIds)) stored.grantedTherapistIds = [];
       if (stored.emailKept === false) stored.email = "";
     } else {

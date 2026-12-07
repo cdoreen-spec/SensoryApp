@@ -213,6 +213,10 @@ test("therapists see only granted hospital patients and ones they created", asyn
   assert.equal(legacy.category, "private");
   assert.equal(legacy.clientCode, "");
   assert.equal(legacy.email, "existing@example.com");
+  const privatePatient = adminAgain.users.find((user) => user.id === "private-new");
+  assert.equal(privatePatient.category, "private");
+  assert.equal(privatePatient.clientCode, "");
+  assert.equal(privatePatient.name, "PRIV-1");
 });
 
 test("email link is not stored unless asked, and the message has no health detail", async () => {
