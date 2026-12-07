@@ -5334,7 +5334,7 @@ async function sendPasswordResetEmail({ email, name, token }) {
     "",
     "We received a request to reset the password for this Soulful Sensory OT account.",
     "",
-    "Open this link in the same browser you use to sign in, then choose a new password:",
+    "Open this link, then choose a new password:",
     resetUrl,
     "",
     "This link expires in 24 hours. If you did not ask to reset your password, you can ignore this email.",
@@ -6950,7 +6950,10 @@ function renderTherapistPasswordForm({
       </div>
     </form>
     <p class="auth__switch">
-      <button type="button" class="auth__text-btn" data-action="forgot-therapist-password">Forgot your password?</button>
+      <button type="button" class="auth__text-btn" data-action="forgot-therapist-password">Email me a link to choose a new password</button>
+    </p>
+    <p class="auth__switch">
+      <button type="button" class="auth__text-btn" data-action="open-signin-link">Email me a sign-in link</button>
     </p>
     <p class="auth__hint">This browser keeps you signed in for 2 hours. Patient questionnaire sign-in is unchanged.</p>
   `;
@@ -17450,6 +17453,7 @@ function bindEvents() {
         state.authNotice = null;
         state.authForm.password = "";
         state.authForm.confirmPassword = "";
+        if (!state.authForm.email) state.authForm.email = getClinicianEmail();
         state.signInLinkUrl = null;
         state.pendingSignInToken = null;
         state.view = "signin-link";
@@ -18138,6 +18142,7 @@ function bindEvents() {
       state.authNotice = null;
       state.authForm.password = "";
       state.authForm.confirmPassword = "";
+      if (!state.authForm.email) state.authForm.email = getClinicianEmail();
       state.signInLinkUrl = null;
       state.pendingSignInToken = null;
       state.view = "signin-link";
@@ -19569,30 +19574,44 @@ function bindEvents() {
         render({ scrollToTop: true });
         return;
       }
-      if (result.sent && result.token) {
+      let emailed = result.emailed === true;
+      if (result.sent && result.token && !emailed) {
         try {
           await sendPasswordResetEmail({
             email: result.email,
             name: result.name,
             token: result.token,
           });
+          emailed = true;
         } catch (err) {
-          state.authBusy = false;
           const classified = classifyDeliveryError(err, "Could not send the reset email");
           if (classified.code === "formsubmit-activation") {
             state.authNotice =
               "Check that inbox for a one-time FormSubmit confirmation email and click Confirm, then request the reset link again.";
-            state.authError = null;
           } else {
+            state.authNotice = null;
             state.authError = classified.message;
           }
-          render({ scrollToTop: true });
-          return;
         }
       }
       state.authBusy = false;
-      state.authNotice =
-        "If that email belongs to a therapist or admin account, a reset link is on its way. It expires in 24 hours.";
+      if (result.sent && result.token) {
+        state.resetToken = result.token;
+        state.authForm.password = "";
+        state.authForm.confirmPassword = "";
+        state.view = "reset";
+        state.authNotice = emailed
+          ? "A link is also on its way to your inbox. Choose your new password below."
+          : state.authError
+            ? "The email could not be sent. Choose your new password below."
+            : "Choose your new password below.";
+        state.authError = null;
+        render({ scrollToTop: true });
+        return;
+      }
+      state.authNotice = emailed
+        ? `A link to choose a new password is on its way to ${state.authForm.email}. Open it on this phone or computer. It expires in 24 hours.`
+        : "If that email belongs to a therapist or admin account, a reset link is on its way. It expires in 24 hours.";
       render({ scrollToTop: true });
       return;
     }

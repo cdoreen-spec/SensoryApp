@@ -85,6 +85,49 @@ test("therapist sign-in link signs the account in once and skips patients", asyn
   assert.equal(again.body.ok, false);
 });
 
+test("a reset link saves a new password that can sign in", async () => {
+  const requested = await handleRequest({
+    action: "requestPasswordReset",
+    email: "soulfulsensoryot@gmail.com",
+    origin: "http://127.0.0.1:8787",
+  });
+  assert.equal(requested.status, 200);
+  assert.equal(requested.body.ok, true);
+  assert.equal(requested.body.sent, true);
+  assert.equal(requested.body.emailed, false);
+  assert.ok(requested.body.token);
+
+  const peeked = await handleRequest({
+    action: "peekReset",
+    token: requested.body.token,
+  });
+  assert.equal(peeked.status, 200);
+  assert.equal(peeked.body.user.email, "soulfulsensoryot@gmail.com");
+
+  const saved = await handleRequest({
+    action: "completeReset",
+    token: requested.body.token,
+    password: "new-practice-pass",
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.ok, true);
+
+  const login = await handleRequest({
+    action: "login",
+    email: "soulfulsensoryot@gmail.com",
+    password: "new-practice-pass",
+  });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.ok, true);
+  assert.equal(login.body.user.role, "admin");
+
+  const used = await handleRequest({
+    action: "peekReset",
+    token: requested.body.token,
+  });
+  assert.equal(used.status, 400);
+});
+
 test.after(() => {
   fs.rmSync(storePath, { force: true });
 });

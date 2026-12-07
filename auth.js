@@ -900,6 +900,17 @@ async function requestPasswordReset({ email }) {
   if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
     return { ok: false, error: "Please enter a valid email address." };
   }
+  if (practiceServerReady()) {
+    try {
+      const remote = await SsotBackend.requestPasswordReset(normalizedEmail);
+      if (!remote?.ok) {
+        return { ok: false, error: remote?.error || "Could not start a password reset." };
+      }
+      return remote;
+    } catch (err) {
+      return { ok: false, error: err?.message || "Could not reach the practice server." };
+    }
+  }
 
   const users = getUsers();
   const user =
@@ -940,6 +951,20 @@ async function findUserByResetToken(token) {
 }
 
 async function peekPasswordReset(token) {
+  if (practiceServerReady()) {
+    try {
+      const remote = await SsotBackend.peekReset(token);
+      if (!remote?.ok) {
+        return {
+          ok: false,
+          error: remote?.error || "This reset link is invalid or has already been used.",
+        };
+      }
+      return { ok: true, user: remote.user };
+    } catch (err) {
+      return { ok: false, error: err?.message || "This reset link could not be checked." };
+    }
+  }
   const match = await findUserByResetToken(token);
   if (!match || match.expired) {
     return {
@@ -956,6 +981,18 @@ async function completePasswordReset({ token, password }) {
   const trimmedPassword = String(password || "");
   if (trimmedPassword.length < 8) {
     return { ok: false, error: "Password must be at least 8 characters." };
+  }
+  if (practiceServerReady()) {
+    try {
+      const remote = await SsotBackend.completeReset({ token, password: trimmedPassword });
+      if (!remote?.ok) {
+        return { ok: false, error: remote?.error || "Could not save the new password." };
+      }
+      clearSession();
+      return { ok: true, user: remote.user };
+    } catch (err) {
+      return { ok: false, error: err?.message || "Could not reach the practice server." };
+    }
   }
   const match = await findUserByResetToken(token);
   if (!match || match.expired) {
