@@ -82,6 +82,8 @@ const state = {
   reportViewMode: null,
   /** Dev/admin: viewing generated sample answers (not a real patient). */
   sampleReportPreview: false,
+  /** Where a sample report should return: "overview" when opened from Admin → Overview. */
+  sampleReportReturnView: null,
   /** Public demo walkthrough for other therapists (?viewer=1). */
   viewerMode: false,
   questionPreview: false,
@@ -124,6 +126,7 @@ const state = {
     firstName: "",
     surname: "",
     email: "",
+    alternateEmail: "",
     phone: "",
     age: "",
     category: "private",
@@ -404,6 +407,17 @@ function routeAfterAuth(user) {
     return;
   }
   if (user?.role === "patient" && (isPatientInvite() || user.questionnaireType)) {
+    if (isPatientInvite() && state.pendingInviteToken) {
+      const assigned = lookupAssignedPatientByToken(state.pendingInviteToken);
+      if (assigned && user.id !== assigned.id) {
+        if (typeof Auth !== "undefined" && Auth.logoutUser) Auth.logoutUser();
+        state.view = "login";
+        state.authMode = "login";
+        state.authError =
+          "That sign-in is for a different questionnaire sent to this email. Use the password in the email for this link.";
+        return;
+      }
+    }
     applyPatientAssignment(user);
     if (isAssignedQuestionnaireExpired(user) && !patientHasCompletedAssignment(user)) {
       state.view = "account";
@@ -429,6 +443,7 @@ function emptyPatientForm() {
     firstName: "",
     surname: "",
     email: "",
+    alternateEmail: "",
     phone: "",
     age: "",
     category: admin ? "private" : "hospital",
@@ -565,6 +580,11 @@ function isCouplePatientRecord(user) {
   return assignment?.respondent === "couple" || user.questionnaireType === "couple";
 }
 
+function coupleIdForPatient(user) {
+  if (!user?.id || !isCouplePatientRecord(user)) return "";
+  return `couple-${user.id}`;
+}
+
 function patientHasCompletedAssignment(user) {
   if (!user?.id) return false;
   // One couple partner finishing is not the end of the shared invitation.
@@ -667,6 +687,8 @@ function createAssignedAssessment(user) {
     user.reportVisibility || readTherapistPrefs().reportVisibility
   );
   const assignment = parseQuestionnaireAssignment(user.questionnaireType, user.lifeContext);
+  const coupleSessionId = isCouplePatientRecord(user) ? coupleIdForPatient(user) : null;
+  if (coupleSessionId) ensurePatientCoupleSession(user);
   const id = user.assessmentId || createAssessmentId();
   const now = user.createdAt || new Date().toISOString();
   const record = {
@@ -681,7 +703,7 @@ function createAssignedAssessment(user) {
     respondent: assignment?.respondent || user.questionnaireType || null,
     language: "en",
     lifeContext: assignment?.lifeContext || null,
-    coupleId: null,
+    coupleId: coupleSessionId,
     couplePartner: null,
     demographics: {
       name: user.category === "hospital" && user.clientCode ? user.clientCode : fullName,
@@ -711,7 +733,7 @@ function createAssignedAssessment(user) {
       surname: user.surname || surname,
       parentName: "",
       partnerName: "",
-      coupleId: null,
+      coupleId: coupleSessionId,
       couplePartner: null,
       completerName: fullName,
       email: user.email || "",
@@ -768,6 +790,22 @@ function buildAssignedPatientInviteUrl(user, access) {
   return url.toString();
 }
 
+function buildCouplePartnerInviteUrl(user, partner) {
+  const url = new URL(buildAssignedPatientInviteUrl(user));
+  const coupleId = coupleIdForPatient(user);
+  if (coupleId) url.searchParams.set("couple", coupleId);
+  if (partner === "a" || partner === "b") url.searchParams.set("partner", partner);
+  return url.toString();
+}
+
+function couplePartnerLinksForUser(user) {
+  if (!isCouplePatientRecord(user)) return null;
+  return {
+    a: buildCouplePartnerInviteUrl(user, "a"),
+    b: buildCouplePartnerInviteUrl(user, "b"),
+  };
+}
+
 async function passwordForPatientInvite(user, fallbackPassword) {
   if (typeof SsotBackend !== "undefined" && SsotBackend.isEnabled() && SsotBackend.flush) {
     try {
@@ -810,6 +848,67 @@ async function credentialsForOutgoingInvite(details, { freshPassword = false } =
   return next;
 }
 
+function deliveryEmailChoices(details) {
+  const choices = [];
+  const push = (email, kind) => {
+    const value = String(email || "").trim();
+    if (!value || choices.some((choice) => choice.email.toLowerCase() === value.toLowerCase())) return;
+    choices.push({ email: value, kind: kind || "" });
+  };
+  push(details?.email, details?.emailLabel);
+  push(details?.alternateEmail, details?.alternateEmailLabel);
+  const order = { teen: 0, primary: 1, parent: 2, second: 3 };
+  choices.sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9));
+  return choices;
+}
+
+function deliveryChoiceTitle(kind) {
+  if (kind === "teen") return "Teen’s email";
+  if (kind === "parent") return "Parent’s email";
+  if (kind === "second") return "Second email";
+  return "Email";
+}
+
+function deliveryChoiceButton(kind, sending) {
+  if (sending) return "Sending email…";
+  if (kind === "teen") return "Email teen";
+  if (kind === "parent") return "Email parent";
+  if (kind === "second") return "Email second address";
+  return "Email";
+}
+
+function deliveryEmailActions(item) {
+  const patient = patientAccountForAssessment(item);
+  const choices = patient ? deliveryEmailChoices(patient) : [];
+  if (choices.length < 2) return [{ value: "send-patient-email", label: "Email link" }];
+  return choices.map((choice) => ({
+    value: `send-patient-email|${encodeURIComponent(choice.email)}`,
+    label: deliveryChoiceButton(choice.kind, false),
+  }));
+}
+
+function rememberDeliveryOnAssessment(assessmentId, email) {
+  if (!assessmentId || !email) return;
+  const items = readAssessments();
+  const item = items.find((entry) => entry.id === assessmentId);
+  if (!item) return;
+  item.demographics = { ...(item.demographics || {}), email };
+  item.summary = { ...(item.summary || {}), email };
+  item.savedAt = new Date().toISOString();
+  writeAssessments(items);
+}
+
+async function applyChosenDeliveryEmail(details) {
+  const chosen = String(details?.deliveryEmail || "").trim();
+  if (!chosen || !details?.userId || typeof Auth === "undefined" || !Auth.setPatientDeliveryEmail) {
+    return details;
+  }
+  const result = await Auth.setPatientDeliveryEmail(details.userId, chosen);
+  if (!result.ok) return { ...details, error: result.error };
+  rememberDeliveryOnAssessment(result.user?.assessmentId, result.user?.email);
+  return patientCredentialsPayload(result.user, details.password, buildAssignedPatientInviteUrl(result.user));
+}
+
 function patientCredentialsPayload(user, password, inviteUrl) {
   const expires = user?.expiresAt
     ? formatQuestionnaireDate(user.expiresAt, "en")
@@ -817,8 +916,18 @@ function patientCredentialsPayload(user, password, inviteUrl) {
   return {
     name: assignedPatientFullName(user),
     email: user?.email || "",
-    password: password || user?.temporaryPassword || "",
+    alternateEmail: user?.alternateEmail || "",
+    emailLabel: user?.emailLabel || "",
+    alternateEmailLabel: user?.alternateEmailLabel || "",
+    password:
+      password ||
+      (user?.id && typeof Auth !== "undefined" && Auth.patientTemporaryPassword
+        ? Auth.patientTemporaryPassword(user.id)
+        : "") ||
+      user?.temporaryPassword ||
+      "",
     inviteUrl: inviteUrl || (user ? buildAssignedPatientInviteUrl(user) : ""),
+    partnerLinks: couplePartnerLinksForUser(user),
     questionnaireType: questionnaireTypeLabel(user?.questionnaireType, user?.lifeContext),
     expiresAt: expires,
     phone: user?.phone || "",
@@ -835,7 +944,9 @@ function patientCredentialsText(details) {
     `Contact: ${details.phone}`,
     `Questionnaire: ${details.questionnaireType}`,
     `Expires: ${details.expiresAt}`,
-    details.inviteUrl ? `Link: ${details.inviteUrl}` : null,
+    details.partnerLinks?.a ? `Partner 1 link: ${details.partnerLinks.a}` : null,
+    details.partnerLinks?.b ? `Partner 2 link: ${details.partnerLinks.b}` : null,
+    !details.partnerLinks && details.inviteUrl ? `Link: ${details.inviteUrl}` : null,
   ]
     .filter(Boolean)
     .join("\n");
@@ -843,12 +954,43 @@ function patientCredentialsText(details) {
 
 function patientInviteMessage(details) {
   const firstName = String(details.name || "there").trim().split(/\s+/)[0] || "there";
+  if (details.partnerLinks?.a && details.partnerLinks?.b) {
+    return [
+      `Dear ${firstName},`,
+      "",
+      "An account has been created for you at Soulful Sensory OT so you and your partner can each complete a sensory questionnaire.",
+      "",
+      "Each person opens their own link, then signs in with the email and password below. When both of you have finished, the combined report is built.",
+      details.password ? "This password was created for this questionnaire. Each partner uses it with their own link." : null,
+      details.password ? `Email: ${details.email || ""}` : null,
+      details.password ? `Password: ${details.password}` : null,
+      "",
+      details.expiresAt
+        ? `This invitation expires on ${details.expiresAt}.`
+        : `This invitation expires after ${QUESTIONNAIRE_EXPIRY_DAYS} days.`,
+      "",
+      "Partner 1:",
+      details.partnerLinks.a,
+      "",
+      "Partner 2:",
+      details.partnerLinks.b,
+      "",
+      "Kind regards,",
+      "Cayley Alberts",
+      "Occupational Therapist",
+      "Soulful Sensory OT",
+    ]
+      .filter((line) => line != null)
+      .join("\n");
+  }
   return [
     `Dear ${firstName},`,
     "",
     "An account has been created for you at Soulful Sensory OT so you can complete a sensory questionnaire.",
+    details.questionnaireType ? `Questionnaire: ${details.questionnaireType}` : null,
     "",
     "Open the link below, then sign in with the email and password in this message. Please do not forward it.",
+    "This link is only for this questionnaire. The same email can be used again for another one.",
     details.password ? "This password was created only for you. Please do not share it." : null,
     details.password ? `Email: ${details.email || ""}` : null,
     details.password ? `Password: ${details.password}` : null,
@@ -872,7 +1014,9 @@ function patientInviteMessage(details) {
 }
 
 function patientInviteEmailSubject(details) {
-  return "Your sensory questionnaire from Soulful Sensory OT";
+  const questionnaire = String(details.questionnaireType || "Sensory questionnaire").trim();
+  const name = String(details.name || "").trim();
+  return name ? `${name}: ${questionnaire}` : `${questionnaire} from Soulful Sensory OT`;
 }
 
 function whatsappPhoneDigits(phone) {
@@ -890,8 +1034,12 @@ function patientInviteWhatsAppUrl(details) {
   const lines = [
     `Hi ${firstName}, your Soulful Sensory OT questionnaire is ready.`,
     details.expiresAt ? `It expires on ${details.expiresAt}.` : "",
-    "Open this private link, then sign in with the email and password from your email. Please do not forward it.",
-    details.inviteUrl || "",
+    details.partnerLinks?.a && details.partnerLinks?.b
+      ? "Each partner opens their own link and signs in with the email and password from your email. When both have finished, the combined report is built."
+      : "Open this private link, then sign in with the email and password from your email. Please do not forward it.",
+    details.partnerLinks?.a ? `Partner 1: ${details.partnerLinks.a}` : "",
+    details.partnerLinks?.b ? `Partner 2: ${details.partnerLinks.b}` : "",
+    details.partnerLinks ? "" : details.inviteUrl || "",
   ].filter(Boolean);
   return `https://wa.me/${digits}?text=${encodeURIComponent(lines.join(" "))}`;
 }
@@ -908,9 +1056,11 @@ async function sendViaGmailBackend({
   message,
   name,
   kind,
-  inviteUrl,
-  resetUrl,
-  questionnaireType,
+    inviteUrl,
+    partnerUrlA,
+    partnerUrlB,
+    resetUrl,
+    questionnaireType,
   expiresAt,
   email,
   password,
@@ -936,6 +1086,8 @@ async function sendViaGmailBackend({
     name,
     kind,
     inviteUrl,
+    partnerUrlA,
+    partnerUrlB,
     resetUrl,
     questionnaireType,
     expiresAt,
@@ -1017,6 +1169,8 @@ async function sendPatientInviteEmail(details) {
     name: displayName,
     kind: "invite",
     inviteUrl: details.inviteUrl,
+    partnerUrlA: details.partnerLinks?.a || "",
+    partnerUrlB: details.partnerLinks?.b || "",
     questionnaireType: details.questionnaireType,
     expiresAt: details.expiresAt,
     email: toEmail,
@@ -1058,6 +1212,8 @@ function patientAccountForAssessment(record) {
   const users = Auth.listUsers();
   const byId = users.find((user) => record.patientUserId && user.id === record.patientUserId);
   if (byId) return byId;
+  const byAssessment = users.find((user) => record.id && user.assessmentId === record.id);
+  if (byAssessment) return byAssessment;
   const email = String(record.summary?.email || record.demographics?.email || "")
     .trim()
     .toLowerCase();
@@ -1065,7 +1221,18 @@ function patientAccountForAssessment(record) {
   const matches = users.filter(
     (user) => user.role === "patient" && String(user.email || "").trim().toLowerCase() === email
   );
-  return matches.length === 1 ? matches[0] : null;
+  if (matches.length === 1) return matches[0];
+  const recordName = String(record.summary?.patientName || record.demographics?.name || "")
+    .trim()
+    .toLowerCase();
+  const sameQuestionnaire = matches.filter((user) => {
+    const assignment = parseQuestionnaireAssignment(user.questionnaireType, user.lifeContext);
+    const sameType = (assignment?.respondent || user.questionnaireType) === record.respondent;
+    const sameContext = String(assignment?.lifeContext || "") === String(record.lifeContext || "");
+    const userName = assignedPatientFullName(user).trim().toLowerCase();
+    return sameType && sameContext && recordName && userName === recordName;
+  });
+  return sameQuestionnaire.length === 1 ? sameQuestionnaire[0] : null;
 }
 
 function detailsFromAssessmentRecord(record) {
@@ -1230,6 +1397,18 @@ async function handleSendPatientInviteEmail(details, { fromDashboard = false, fr
     render();
     return;
   }
+  details = await applyChosenDeliveryEmail(details);
+  if (details?.error) {
+    state.patientSendStatus = "error";
+    state.patientSendError = details.error;
+    state.dashboardNotice = details.error;
+    if (!fromDashboard) {
+      state.createdPatient = details;
+      state.dashboardTab = "create";
+    }
+    render();
+    return;
+  }
   if (!fromDashboard) {
     state.createdPatient = details;
     state.dashboardTab = "create";
@@ -1244,9 +1423,8 @@ async function handleSendPatientInviteEmail(details, { fromDashboard = false, fr
 
 function openCreatePatientView() {
   if (typeof Auth === "undefined" || !Auth.canAccessClinicianTools()) {
+    openTherapistLogin();
     state.authError = "Sign in as a therapist to create a patient account.";
-    state.view = "login";
-    resetAuthForm("therapist");
     return;
   }
   state.view = "dashboard";
@@ -1272,6 +1450,17 @@ function startAssignedQuestionnaire() {
     state.authNotice =
       "This questionnaire invitation has expired. Please contact your therapist for a new link.";
     return false;
+  }
+  if (isCouplePatientRecord(user)) {
+    applyPatientAssignment(user);
+    if (openCouplePartnerFromLocation()) return true;
+    const session = ensurePatientCoupleSession(user);
+    if (session && bothCouplePartnersComplete(session) && couplePartnersAgreedToMerge(session)) {
+      openCoupleHub({ coupleId: session.id, showMerge: true });
+      return true;
+    }
+    openCoupleHub({ coupleId: session?.id });
+    return true;
   }
   applyPatientAssignment(user);
   const existing = user.assessmentId
@@ -1713,6 +1902,16 @@ function saveCoupleSession(session) {
   return session;
 }
 
+function ensurePatientCoupleSession(user) {
+  const id = coupleIdForPatient(user);
+  if (!id) return null;
+  let session = getCoupleSession(id);
+  if (!session) session = createCoupleSession({ id });
+  if (!session.patientUserId) session.patientUserId = user.id;
+  saveCoupleSession(session);
+  return session;
+}
+
 function ensureCoupleSession(id = state.coupleId) {
   let session = id ? getCoupleSession(id) : null;
   if (!session) {
@@ -1749,6 +1948,10 @@ function bothCouplePartnersComplete(session = null) {
 }
 
 function buildCouplePartnerUrl(coupleId, partner) {
+  const user = currentAssignedPatient() || currentAuthUser();
+  if (user && coupleId && coupleId === coupleIdForPatient(user)) {
+    return buildCouplePartnerInviteUrl(user, partner);
+  }
   const url = new URL(getClinicianBaseUrl());
   url.searchParams.set("couple", coupleId);
   url.searchParams.set("partner", partner);
@@ -2954,12 +3157,25 @@ function applyAssessmentRecord(record, options = {}) {
 }
 
 function exitArchivedReport() {
+  const returnToOverview = state.sampleReportReturnView === "overview";
+  state.sampleReportReturnView = null;
   state.viewingArchivedId = null;
   state.archiveReadOnly = false;
   state.reportViewMode = null;
   state.reportLengthMode = null;
   state.sampleReportPreview = false;
-  state.view = isViewerMode() ? "home" : "dashboard";
+  state.coupleShowMerge = false;
+  state.coupleId = null;
+  state.couplePartner = null;
+  state.coupleHubNotice = null;
+  if (isViewerMode()) {
+    state.view = "home";
+  } else if (returnToOverview) {
+    state.view = "settings";
+    state.settingsTab = "overview";
+  } else {
+    state.view = "dashboard";
+  }
   state.step = 0;
   state.respondent = null;
   state.lifeContext = null;
@@ -3019,7 +3235,7 @@ function isViewerMode() {
 }
 
 function canOpenSampleReportPreview() {
-  return isSampleReportPreviewEnabled() || isViewerMode();
+  return isSampleReportPreviewEnabled() || isViewerMode() || isPlatformAdmin();
 }
 
 function buildViewerUrl() {
@@ -3159,7 +3375,8 @@ function returnViewerToHome() {
 function canOfferSettingReportFor(respondent, lifeContext) {
   return (
     (respondent === "adult" && lifeContext === "work") ||
-    (respondent === "teen" && (lifeContext === "school" || lifeContext === "homeSchool"))
+    (respondent === "teen" && (lifeContext === "school" || lifeContext === "homeSchool")) ||
+    respondent === "parent"
   );
 }
 
@@ -3235,7 +3452,7 @@ function normalizeSamplePreviewOptions(options = {}) {
   if (respondent === "adult") {
     lifeContext = ["work", "home", "school"].includes(lifeContext) ? lifeContext : "work";
   } else if (respondent === "teen") {
-    lifeContext = "homeSchool";
+    lifeContext = ["home", "school", "homeSchool"].includes(lifeContext) ? lifeContext : "school";
   } else {
     lifeContext = null;
   }
@@ -3248,11 +3465,11 @@ function buildSampleAssessmentRecord(options = {}) {
   const demographics =
     respondent === "parent"
       ? {
-          name: "Sam Alberts",
-          age: "9",
+          name: "Alex Molefe",
+          age: "15",
           email: "parent.sample@example.com",
-          occupation: "Grade 3",
-          parentName: "Jordan Alberts",
+          occupation: "Grade 10",
+          parentName: "Jordan Molefe",
           partnerName: "",
         }
       : respondent === "couple"
@@ -3283,8 +3500,8 @@ function buildSampleAssessmentRecord(options = {}) {
           };
 
   const sharingConsent = createEmptySharingConsent("en", respondent, lifeContext);
-  Object.keys(sharingConsent).forEach((key, index) => {
-    sharingConsent[key] = index === 0;
+  Object.keys(sharingConsent).forEach((key) => {
+    sharingConsent[key] = true;
   });
 
   const scores = scoreAllDomains(answers, getSensoryDomains("en", respondent), "en", respondent);
@@ -3297,6 +3514,14 @@ function buildSampleAssessmentRecord(options = {}) {
           reasonForReferral: "Difficulty concentrating in an open-plan office; fatigue after meetings",
           additionalNotes: "Sample preview data for layout and print checks.",
         }
+      : respondent === "parent"
+        ? {
+            name: demographics.name,
+            jobTitle: demographics.occupation,
+            reasonForReferral:
+              "Overwhelm in busy classrooms and after a full school day; needs a quieter setup to settle and focus",
+            additionalNotes: "Sample preview of a parent report about a teenager.",
+          }
       : respondent === "teen" && (lifeContext === "school" || lifeContext === "homeSchool")
         ? {
             name: demographics.name,
@@ -3319,13 +3544,13 @@ function buildSampleAssessmentRecord(options = {}) {
     answers,
     sensoryChange:
       respondent === "parent"
-        ? "Crowded places used to be fine, but over the last few years busy, loud settings have become much harder. Noise sensitivity has increased, and thrill-seeking activities are enjoyed less than before."
+        ? "Classrooms and busy corridors used to be manageable. Over the last year noise, crowded break times, and long school days have become much harder, and quiet time at home is needed before homework."
         : "Busy, social places used to feel enjoyable. Over the last few years noise has become more tiring, crowded settings are harder to stay in, and high-intensity activities are sought less often.",
     idealSaturday:
       respondent === "teen"
         ? "Sleep in, then mountain biking with friends, loud music in the afternoon, and a chill evening with a series and snacks — no rush, just what feels good."
         : respondent === "parent"
-          ? "A slow morning at home, then the park and playground, a favourite lunch, swimming or messy play, and a calm evening routine with soft lights and familiar stories."
+          ? "A slow morning, then sport or time with one or two friends, a favourite lunch, and a calm evening with music they choose and the lights low."
           : "A slow coffee outdoors, a long trail walk, cooking something fragrant, an afternoon of focused creative work with music, and an unhurried evening with people I enjoy.",
     sharingConsent,
     contactPreference: "yes",
@@ -3343,6 +3568,10 @@ function openSampleReportPreview(options = {}) {
   if (options.coupleMerge || options.respondent === "couple-merge") {
     return openSampleCoupleMergePreview();
   }
+  state.coupleShowMerge = false;
+  state.coupleId = null;
+  state.couplePartner = null;
+  state.coupleHubNotice = null;
   const record = buildSampleAssessmentRecord(options);
   applyAssessmentRecord(record);
   // Ensure work/school letter section is ready for print checks.
@@ -3471,26 +3700,80 @@ function openSampleCoupleMergePreview() {
   return true;
 }
 
+const SAMPLE_REPORT_EXAMPLES = Object.freeze([
+  { respondent: "adult", lifeContext: "work", label: "Adult · work" },
+  { respondent: "adult", lifeContext: "home", label: "Adult · home" },
+  { respondent: "teen", lifeContext: "school", label: "Teen · school" },
+  { respondent: "teen", lifeContext: "home", label: "Teen · home" },
+  { respondent: "parent", lifeContext: "", label: "Parent · teenager" },
+  { respondent: "couple", lifeContext: "", label: "Couple · one partner" },
+  { respondent: "couple-merge", lifeContext: "", label: "Couple · combined" },
+]);
+
+function sampleReportExampleButton(example) {
+  const contextAttr = example.lifeContext
+    ? ` data-sample-context="${escapeHtml(example.lifeContext)}"`
+    : "";
+  return `<button type="button" class="btn btn-secondary btn--compact" data-action="preview-sample-report" data-sample-respondent="${escapeHtml(example.respondent)}"${contextAttr}>${escapeHtml(example.label)}</button>`;
+}
+
+function sampleReportOpenedFromOverview() {
+  return Boolean(state.sampleReportPreview && state.sampleReportReturnView === "overview");
+}
+
+function sampleReportBackControl() {
+  if (isViewerMode()) {
+    return {
+      action: "back-home",
+      label: "Back to questionnaires",
+      arrow: "← Back to questionnaires",
+      short: "← Questionnaires",
+    };
+  }
+  if (sampleReportOpenedFromOverview()) {
+    return {
+      action: "back-overview",
+      label: "Back to overview",
+      arrow: "← Back to overview",
+      short: "← Overview",
+    };
+  }
+  return {
+    action: "back-dashboard",
+    label: "Back to dashboard",
+    arrow: "← Back to dashboard",
+    short: "← Dashboard",
+  };
+}
+
 function renderSampleReportPreviewControls() {
   if (!isSampleReportPreviewEnabled()) return "";
   return `
     <div class="sample-preview-controls" role="group" aria-label="Sample report preview">
       <p class="sample-preview-controls__label">Skip questionnaire · sample report</p>
       <div class="sample-preview-controls__actions">
-        <button type="button" class="btn btn-secondary btn--compact" data-action="preview-sample-report" data-sample-respondent="adult" data-sample-context="work">Adult · work</button>
-        <button type="button" class="btn btn-secondary btn--compact" data-action="preview-sample-report" data-sample-respondent="adult" data-sample-context="home">Adult · home</button>
-        <button type="button" class="btn btn-secondary btn--compact" data-action="preview-sample-report" data-sample-respondent="teen" data-sample-context="homeSchool">Teen · home &amp; school</button>
-        <button type="button" class="btn btn-secondary btn--compact" data-action="preview-sample-report" data-sample-respondent="parent">Parent / child</button>
-        <button type="button" class="btn btn-secondary btn--compact" data-action="preview-sample-report" data-sample-respondent="couple">Couple · one partner</button>
-        <button type="button" class="btn btn-secondary btn--compact" data-action="preview-sample-report" data-sample-respondent="couple-merge">Couple · combined</button>
+        ${SAMPLE_REPORT_EXAMPLES.map((example) => sampleReportExampleButton(example)).join("")}
       </div>
     </div>
+  `;
+}
+
+function renderAdminReportExamples() {
+  return `
+    <section class="settings-examples" aria-labelledby="overview-examples-heading">
+      <h2 id="overview-examples-heading" class="settings-examples__title">Report examples</h2>
+      <p class="settings-examples__lead">Open a generated example of each questionnaire report: adult work and home, teenager school and home, a parent report about a teenager, and the couple reports. Nothing is saved or emailed. Use these to check how a report looks after a change.</p>
+      <div class="settings-examples__actions">
+        ${SAMPLE_REPORT_EXAMPLES.map((example) => sampleReportExampleButton(example)).join("")}
+      </div>
+    </section>
   `;
 }
 
 function renderSampleReportBanner() {
   if (!state.sampleReportPreview) return "";
   const viewer = isViewerMode();
+  const back = sampleReportBackControl();
   return `
     <div class="sample-preview-banner no-print" role="status">
       <strong>${viewer ? "Example report" : "Sample preview"}</strong>
@@ -3499,9 +3782,7 @@ function renderSampleReportBanner() {
           ? "A generated example for referring therapists — not a real patient, and nothing is saved or emailed."
           : "Generated answers for layout checks — not a real patient assessment, and nothing is emailed."
       }</span>
-      <button type="button" class="btn btn-secondary btn--compact" data-action="${
-        viewer ? "back-home" : "back-dashboard"
-      }">${viewer ? "Back to questionnaires" : "Back to dashboard"}</button>
+      <button type="button" class="btn btn-secondary btn--compact" data-action="${back.action}">${escapeHtml(back.label)}</button>
     </div>
   `;
 }
@@ -3513,11 +3794,10 @@ function renderSampleReportBanner() {
 function couplePartnerFromLocation() {
   try {
     const params = new URLSearchParams(window.location.search);
-    const coupleId = String(params.get("couple") || "").trim();
     const partner = String(params.get("partner") || "").toLowerCase();
-    if (!coupleId || !COUPLE_PARTNERS.includes(partner)) return null;
+    if (!COUPLE_PARTNERS.includes(partner)) return null;
     return {
-      coupleId,
+      coupleId: String(params.get("couple") || "").trim(),
       partner,
       aName: params.get("aName") || "",
       bName: params.get("bName") || "",
@@ -3578,10 +3858,12 @@ function openCouplePartnerFromLocation() {
   if (!pending) return false;
   const user = currentAuthUser();
   if (!user || user.role !== "patient" || !isCouplePatientRecord(user)) return false;
-  let session = getCoupleSession(pending.coupleId);
+  const coupleId = pending.coupleId || coupleIdForPatient(user);
+  if (!coupleId) return false;
+  let session = getCoupleSession(coupleId);
   if (!session) {
     session = createCoupleSession({
-      id: pending.coupleId,
+      id: coupleId,
       partnerAName: pending.aName,
       partnerBName: pending.bName,
     });
@@ -3591,10 +3873,14 @@ function openCouplePartnerFromLocation() {
   }
   if (!session.patientUserId) session.patientUserId = user.id;
   saveCoupleSession(session);
-  state.coupleId = pending.coupleId;
+  state.coupleId = coupleId;
   state.respondent = "couple";
   state.assignedRespondent = "couple";
   applyPatientAssignment(user);
+  if (bothCouplePartnersComplete(session) && couplePartnersAgreedToMerge(session)) {
+    openCoupleHub({ coupleId, showMerge: true });
+    return true;
+  }
   startCouplePartnerQuestionnaire(pending.partner);
   state.view = "questionnaire";
   return true;
@@ -3659,15 +3945,18 @@ function handleLogout() {
 }
 
 function refreshInviteSignIn() {
-  if (!isPatientInvite() || !state.pendingInviteToken || currentAuthUser()) return;
+  if (!isPatientInvite() || !state.pendingInviteToken) return;
   const assigned = lookupAssignedPatientByToken(state.pendingInviteToken);
-  if (!assigned) return;
-  state.authForm.email = assigned.email || state.authForm.email || "";
-  state.authForm.name = assignedPatientFullName(assigned);
-  state.view = "login";
-  state.authMode = "login";
-  state.authError = null;
-  state.authNotice = "Your therapist created an account for you. Sign in with the email and password they sent.";
+  const user = currentAuthUser();
+  if (assigned && user?.role === "patient" && user.id === assigned.id) {
+    applyPatientAssignment(assigned);
+    continueInviteSession();
+    return;
+  }
+  if (assigned && user?.role === "patient" && user.id !== assigned.id && typeof Auth !== "undefined" && Auth.logoutUser) {
+    Auth.logoutUser();
+  }
+  beginInviteAccountGate();
 }
 
 function reconnectStaffServerSession() {
@@ -3676,16 +3965,12 @@ function reconnectStaffServerSession() {
   if (typeof Auth === "undefined" || !Auth.canAccessClinicianTools()) return;
   Auth.logoutUser();
   state.clinicianUnlocked = false;
-  state.view = "login";
-  state.authMode = "login";
-  state.authError = null;
+  openTherapistLogin();
   state.authNotice = "Sign in again so patient accounts are saved for the emailed questionnaire link.";
 }
 
 function signedInPatientMatchesInvite(user, assigned) {
-  return Boolean(
-    user?.role === "patient" && user.questionnaireType && (!assigned || user.id === assigned.id)
-  );
+  return Boolean(user?.role === "patient" && assigned && user.id === assigned.id);
 }
 
 async function signInFromInviteLink() {
@@ -4039,6 +4324,36 @@ function isTourLink() {
 
 function readInviteFromUrl() {
   const params = new URLSearchParams(window.location.search);
+  if (params.get("preview") === "teen-emails") {
+    state.view = "teen-email-preview";
+    state.patientForm = {
+      firstName: "Sam",
+      surname: "Naidoo",
+      email: "sam.teen@example.com",
+      alternateEmail: "parent@example.com",
+      phone: "068 000 0000",
+      age: "15",
+      questionnaireType: "teen-home",
+      reasonForReferral: "Overwhelmed by noise at school and at home.",
+    };
+    state.createdPatient = {
+      name: "Sam Naidoo",
+      email: "sam.teen@example.com",
+      alternateEmail: "parent@example.com",
+      emailLabel: "teen",
+      alternateEmailLabel: "parent",
+      inviteUrl: `${window.location.origin}/?invite=1&patient=preview`,
+      questionnaireType: "Teen · home",
+      expiresAt: "21 December 2026",
+      phone: "068 000 0000",
+      age: "15",
+      reasonForReferral: "Overwhelmed by noise at school and at home.",
+    };
+    state.patientSendStatus = null;
+    state.patientSendError = null;
+    state.dashboardNotice = null;
+    return;
+  }
   if (params.get("viewer") === "1" || params.get("read") === "questions") {
     state.viewerMode = true;
   }
@@ -4194,7 +4509,11 @@ function sensoryDraftStorageKey() {
   if (isCouplePathway() && state.coupleId && state.couplePartner) {
     return `${SENSORY_DRAFT_KEY}-couple-${state.coupleId}-${state.couplePartner}`;
   }
-  return isPatientInvite() ? `${SENSORY_DRAFT_KEY}-invite` : SENSORY_DRAFT_KEY;
+  if (isPatientInvite()) {
+    const scope = state.pendingInviteToken || currentAssignedPatient()?.id || "invite";
+    return `${SENSORY_DRAFT_KEY}-invite-${scope}`;
+  }
+  return SENSORY_DRAFT_KEY;
 }
 
 function isSensoryDraftEligible() {
@@ -4503,8 +4822,7 @@ function openReportFromEmailLink() {
   const id = String(state.pendingReportId || "").trim();
   if (!id) return false;
   if (typeof Auth === "undefined" || !Auth.canAccessClinicianTools()) {
-    state.view = "login";
-    state.authMode = "login";
+    openTherapistLogin();
     state.authNotice = "Sign in to view this completed report.";
     return false;
   }
@@ -5434,8 +5752,8 @@ function buildCoupleCombinedResultsReport(session = null) {
     .filter(Boolean);
   const reportUrl = partnerReports[0]?.url || "";
   const intro = partnerReports.length
-    ? "Both partners have finished. The summary below is the report. The link opens this report so you can read it, save it, or send the file."
-    : "Both partners have finished. This notice does not include scores. Open the patient register for the full profiles.";
+    ? "Both partners have finished. A one-page summary of each partner’s sensory scores is attached. The link opens this report so you can read it, save it, or send the file."
+    : "Both partners have finished. A one-page summary of each partner’s sensory scores is attached.";
   const sections = [
     {
       heading: "Completion notice",
@@ -5583,10 +5901,52 @@ function updateCoupleCombinedSubmissionUi() {
   }
 }
 
+function queueCoupleCombinedReport() {
+  if (state.respondent !== "couple" || !state.coupleId || state.sampleReportPreview) return;
+  const key = `${state.coupleId}:${state.couplePartner || "hub"}:${state.viewingArchivedId || "open"}`;
+  if (state.coupleCombinedQueued === key) return;
+  state.coupleCombinedQueued = key;
+  queueMicrotask(() => {
+    void syncAndMaybeBuildCoupleReport();
+  });
+}
+
+async function syncAndMaybeBuildCoupleReport() {
+  if (state.respondent !== "couple" || !state.coupleId || state.sampleReportPreview) return;
+  if (state.coupleReportSyncing) return;
+  state.coupleReportSyncing = true;
+  try {
+    if (typeof SsotBackend !== "undefined" && SsotBackend.isEnabled?.() && SsotBackend.flush) {
+      await SsotBackend.flush();
+    }
+  } catch (err) {
+    console.warn("Could not sync couple answers:", err);
+  } finally {
+    state.coupleReportSyncing = false;
+  }
+  const session = getCoupleSession(state.coupleId);
+  if (!bothCouplePartnersComplete(session)) return;
+  if (!couplePartnersAgreedToMerge(session)) return;
+  if (!state.coupleShowMerge) {
+    openCoupleHub({ coupleId: session.id, showMerge: true });
+    render({ scrollToTop: true });
+  }
+  ensureCoupleCombinedSubmitted();
+}
+
 function ensureCoupleCombinedSubmitted({ force = false } = {}) {
   if (!wantsNotification("completed")) return;
   if (!canOfferCoupleCombinedSubmit()) return;
   const session = ensureCoupleCombinedSubmissionShape(ensureCoupleSession());
+  if (session.combinedReportEmailedAt) {
+    session.combinedSubmission.status = "sent";
+    session.combinedSubmission.submittedAt = session.combinedReportEmailedAt;
+    session.combinedSubmission.error = null;
+    session.combinedSubmission.errorCode = null;
+    saveCoupleSession(session);
+    updateCoupleCombinedSubmissionUi();
+    return;
+  }
   const sub = session.combinedSubmission;
   if (!force && sub.status === "sent") return;
   if (!force && sub.status === "pending") return;
@@ -5692,13 +6052,10 @@ function renderClinicianGate() {
         <p class="clinician__eyebrow">Clinician access</p>
         <h1 id="clinician-heading" class="clinician__title">Sign in to continue</h1>
         <p class="clinician__lead">
-          The patient register stays behind your therapist or admin sign-in. A PIN does not open it.
+          Enter your password. Your therapist account is already filled in. A PIN does not open the patient register.
         </p>
-        <div class="clinician__actions">
-          <button type="button" class="btn btn-primary" data-action="open-login">Sign in</button>
-          <button type="button" class="btn btn-secondary" data-action="open-signin-link">Email me a sign-in link</button>
-          <button type="button" class="btn btn-secondary" data-action="back-home">Back to home</button>
-        </div>
+        ${renderAuthMessages()}
+        ${renderTherapistPasswordForm()}
       </section>
     </div>
   `;
@@ -5730,13 +6087,10 @@ function renderClinicianShare() {
         <p class="clinician__eyebrow">Clinician tools</p>
         <h1 id="clinician-heading" class="clinician__title">Therapist sign-in needed</h1>
         <p class="clinician__lead">
-          To create a patient account, sign in as a therapist or admin. The clinician PIN still unlocks the patient register on this device.
+          Enter your password to create a patient account. Your therapist account is already filled in.
         </p>
-        <div class="clinician__actions">
-          <button type="button" class="btn btn-primary" data-action="open-login">Sign in as therapist</button>
-          <button type="button" class="btn btn-secondary" data-action="open-dashboard">Patient dashboard</button>
-          <button type="button" class="btn btn-secondary" data-action="back-home">Back to home</button>
-        </div>
+        ${renderAuthMessages()}
+        ${renderTherapistPasswordForm()}
       </section>
     </div>
   `;
@@ -5956,10 +6310,10 @@ function renderDashboardAssessmentRow(item) {
         ${
           assigned
             ? renderDashboardRowActionSelect(rowId, [
-                ...(typeof Hospital !== "undefined" ? Hospital.rowActions(item) : [
-                  { value: "send-patient-email", label: "Email link" },
-                  { value: "copy-patient-invite", label: "Copy link" },
-                ]),
+                ...(typeof Hospital !== "undefined"
+                  ? Hospital.rowActions(item).filter((entry) => entry.value !== "email-questionnaire-link")
+                  : []),
+                ...deliveryEmailActions(item),
                 ...(whatsappPhoneDigits(summary.phone || item.demographics?.phone || "")
                   ? [{ value: "send-patient-whatsapp", label: "WhatsApp" }]
                   : []),
@@ -6004,13 +6358,10 @@ function renderDashboardGate() {
         <p class="clinician__eyebrow">Therapist access</p>
         <h1 id="dashboard-gate-heading" class="clinician__title">Patient dashboard</h1>
         <p class="clinician__lead">
-          Sign in as admin or therapist to see screenings. The register is not opened with a PIN.
+          Enter your password to see screenings. Your therapist account is already filled in. The register is not opened with a PIN.
         </p>
-        <div class="clinician__actions">
-          <button type="button" class="btn btn-primary" data-action="open-login">Sign in</button>
-          <button type="button" class="btn btn-secondary" data-action="open-signin-link">Email me a sign-in link</button>
-          <button type="button" class="btn btn-secondary" data-action="back-home">Back to home</button>
-        </div>
+        ${renderAuthMessages()}
+        ${renderTherapistPasswordForm()}
       </section>
     </div>
   `;
@@ -6040,6 +6391,37 @@ function prefsCheck(key, checked, title, hint) {
   `;
 }
 
+function renderDeliveryEmailButtons(details, sending) {
+  const choices = deliveryEmailChoices(details);
+  if (choices.length < 2) {
+    const emailLabel = sending ? "Sending email…" : state.patientSendStatus === "sent" ? "Email again" : "Email";
+    return `
+      <button type="button" class="btn btn-secondary" data-action="send-patient-email" ${sending ? "disabled" : ""} aria-busy="${sending ? "true" : "false"}">
+        ${emailLabel}
+      </button>`;
+  }
+  return choices
+    .map((choice) => {
+      const busy = sending && String(state.patientSendTarget || "").toLowerCase() === choice.email.toLowerCase();
+      return `
+      <button type="button" class="btn btn-secondary" data-action="send-patient-email" data-delivery-email="${escapeHtml(choice.email)}" ${sending ? "disabled" : ""} aria-busy="${busy ? "true" : "false"}" title="${escapeHtml(choice.email)}">
+        ${escapeHtml(deliveryChoiceButton(choice.kind, busy))}
+      </button>`;
+    })
+    .join("");
+}
+
+function renderDeliveryEmailDetails(details) {
+  const choices = deliveryEmailChoices(details);
+  if (!choices.length) return `<div><dt>Email</dt><dd>${escapeHtml(details.email || "—")}</dd></div>`;
+  return choices
+    .map(
+      (choice) =>
+        `<div><dt>${escapeHtml(deliveryChoiceTitle(choice.kind))}</dt><dd>${escapeHtml(choice.email)}</dd></div>`
+    )
+    .join("");
+}
+
 function renderCreatedPatientSuccess(details) {
   if (typeof Hospital !== "undefined" && Hospital.renderCreated) {
     return Hospital.renderCreated(details) + (typeof Hospital.renderAccessPanel === "function" ? "" : "");
@@ -6053,12 +6435,16 @@ function renderCreatedPatientSuccessLegacy(details) {
   const failed = state.patientSendStatus === "error";
   const whatsappReady = Boolean(patientInviteWhatsAppUrl(details));
   const copied = state.clinicianCopyStatus === "copied";
-  const emailLabel = sending ? "Sending email…" : sent ? "Email again" : "Email";
+  const coupleLinks = details.partnerLinks?.a && details.partnerLinks?.b;
   return `
     <section class="dashboard__panel patient-create" aria-labelledby="patient-created-heading">
       <h2 id="patient-created-heading" class="dashboard__panel-title">Patient added</h2>
       <p class="prefs-lead">
-        Send ${escapeHtml(details.name || "them")} their questionnaire link by email, WhatsApp, or copy it. Their ${escapeHtml(details.questionnaireType || "questionnaire")} expires after ${QUESTIONNAIRE_EXPIRY_DAYS} days (${escapeHtml(details.expiresAt || "")}).
+        ${
+          coupleLinks
+            ? `Send each partner their own link by email, WhatsApp, or copy. They sign in with the same email and password. When both have finished, the combined report is built. Their ${escapeHtml(details.questionnaireType || "questionnaire")} expires after ${QUESTIONNAIRE_EXPIRY_DAYS} days (${escapeHtml(details.expiresAt || "")}).`
+            : `Send ${escapeHtml(details.name || "them")} their questionnaire link by email, WhatsApp, or copy it. Their ${escapeHtml(details.questionnaireType || "questionnaire")} expires after ${QUESTIONNAIRE_EXPIRY_DAYS} days (${escapeHtml(details.expiresAt || "")}).`
+        }
       </p>
       ${
         sending
@@ -6074,28 +6460,46 @@ function renderCreatedPatientSuccessLegacy(details) {
       }
       <dl class="patient-create__details">
         <div><dt>Name</dt><dd>${escapeHtml(details.name)}</dd></div>
-        <div><dt>Email</dt><dd>${escapeHtml(details.email)}</dd></div>
-        <div><dt>Sign-in</dt><dd>Private link. Email, WhatsApp, and copy all send this link.</dd></div>
+        ${renderDeliveryEmailDetails(details)}
+        <div><dt>Sign-in</dt><dd>${
+          coupleLinks
+            ? "Each partner opens their own link and signs in with the same email and password."
+            : "The link is sent to the address you choose. They sign in with that email and the password in the message."
+        }</dd></div>
         <div><dt>Contact number</dt><dd>${escapeHtml(details.phone || "—")}</dd></div>
         <div><dt>Age</dt><dd>${escapeHtml(details.age || "—")}</dd></div>
         <div><dt>Questionnaire</dt><dd>${escapeHtml(details.questionnaireType || "—")}</dd></div>
         <div><dt>Reason for referral</dt><dd>${escapeHtml(details.reasonForReferral || "—")}</dd></div>
       </dl>
       <div class="patient-send">
-        <label class="auth__field patient-send__link">
-          <span>Questionnaire link</span>
-          <input type="text" readonly value="${escapeHtml(details.inviteUrl || "")}" aria-label="Questionnaire link" />
-        </label>
+        ${
+          coupleLinks
+            ? `<label class="auth__field patient-send__link">
+                <span>Partner 1 link</span>
+                <input type="text" readonly value="${escapeHtml(details.partnerLinks.a)}" aria-label="Partner 1 link" />
+              </label>
+              <label class="auth__field patient-send__link">
+                <span>Partner 2 link</span>
+                <input type="text" readonly value="${escapeHtml(details.partnerLinks.b)}" aria-label="Partner 2 link" />
+              </label>`
+            : `<label class="auth__field patient-send__link">
+                <span>Questionnaire link</span>
+                <input type="text" readonly value="${escapeHtml(details.inviteUrl || "")}" aria-label="Questionnaire link" />
+              </label>`
+        }
         <div class="patient-send__actions" role="group" aria-label="Send the questionnaire link">
-          <button type="button" class="btn btn-secondary" data-action="send-patient-email" ${sending ? "disabled" : ""} aria-busy="${sending ? "true" : "false"}">
-            ${emailLabel}
-          </button>
+          ${renderDeliveryEmailButtons(details, sending)}
           <button type="button" class="btn btn-secondary" data-action="send-patient-whatsapp" ${whatsappReady ? "" : "disabled"} ${whatsappReady ? "" : 'title="Add a contact number to send on WhatsApp"'}>
             WhatsApp
           </button>
-          <button type="button" class="btn btn-secondary" data-action="copy-created-patient-link">
+          ${
+            coupleLinks
+              ? `<button type="button" class="btn btn-secondary" data-action="copy-created-patient-link" data-partner="a">Copy partner 1</button>
+                 <button type="button" class="btn btn-secondary" data-action="copy-created-patient-link" data-partner="b">Copy partner 2</button>`
+              : `<button type="button" class="btn btn-secondary" data-action="copy-created-patient-link">
             ${copied ? "Link copied" : "Copy link"}
-          </button>
+          </button>`
+          }
         </div>
       </div>
       <p class="prefs-hint">Nothing is sent until you choose one. You can email the link, open WhatsApp, or copy it.</p>
@@ -6112,6 +6516,33 @@ function renderCreatedPatientSuccessLegacy(details) {
   `;
 }
 
+function renderTeenEmailPreview() {
+  return `
+    <div class="dashboard">
+      <section class="dashboard__masthead" aria-labelledby="teen-email-preview-heading">
+        <div class="dashboard__masthead-media" aria-hidden="true">
+          <img src="assets/outeniqua-trail-hero.png" alt="" class="dashboard__masthead-image" width="1536" height="1024" />
+        </div>
+        <div class="dashboard__masthead-veil" aria-hidden="true"></div>
+        <div class="dashboard__masthead-inner">
+          <div class="dashboard__masthead-copy">
+            <p class="dashboard__eyebrow">Preview</p>
+            <h1 id="teen-email-preview-heading" class="dashboard__title">Two emails for one questionnaire</h1>
+            <p class="dashboard__lead">A sample teen questionnaire. The form is above, and the send choice is below. Nothing on this page is saved or emailed.</p>
+          </div>
+        </div>
+      </section>
+      ${
+        state.dashboardNotice
+          ? `<p class="auth__notice dashboard__notice" role="status">${escapeHtml(state.dashboardNotice)}</p>`
+          : ""
+      }
+      ${renderCreatePatientForm()}
+      ${renderCreatedPatientSuccess(state.createdPatient)}
+    </div>
+  `;
+}
+
 function renderCreatePatientForm() {
   if (typeof Hospital !== "undefined" && Hospital.renderCreateForm) return Hospital.renderCreateForm();
   return renderCreatePatientFormLegacy();
@@ -6122,11 +6553,12 @@ function renderCreatePatientFormLegacy() {
   const type = form.questionnaireType || "adult-home";
   const assignment = parseQuestionnaireAssignment(type);
   const isParent = assignment?.respondent === "parent";
+  const isTeen = assignment?.respondent === "teen";
   return `
     <section class="dashboard__panel patient-create" aria-labelledby="create-patient-heading">
       <h2 id="create-patient-heading" class="dashboard__panel-title">Create a patient account</h2>
       <p class="prefs-lead">
-        Add the patient’s details and choose their questionnaire. The same email can be used again, including for a different questionnaire such as parent and teen, or adult and couple. Once the account is created, you can email the link, send it on WhatsApp, or copy it. Every questionnaire expires after ${QUESTIONNAIRE_EXPIRY_DAYS} days.
+        Add the patient’s details and choose their questionnaire. You can enter two emails and choose which one receives the link, such as a teen’s email or a parent’s email. The same email can also be used again for another questionnaire. Each send gets its own link and password. Every questionnaire expires after ${QUESTIONNAIRE_EXPIRY_DAYS} days.
       </p>
       ${
         state.patientFormError
@@ -6144,18 +6576,27 @@ function renderCreatePatientFormLegacy() {
             <input type="text" name="surname" data-patient-field="surname" autocomplete="family-name" required value="${escapeHtml(form.surname)}" />
           </label>
           <label class="auth__field">
-            <span>Email address</span>
-            <input type="email" name="email" data-patient-field="email" autocomplete="email" required value="${escapeHtml(form.email)}" />
+            <span>${isTeen ? "Teen’s email" : "Email address"}</span>
+            <input type="email" name="email" data-patient-field="email" autocomplete="email" ${isTeen ? "" : "required"} value="${escapeHtml(form.email)}" />
+          </label>
+          <label class="auth__field">
+            <span>${isTeen ? "Parent’s email" : "Second email"}</span>
+            <input type="email" name="alternateEmail" data-patient-field="alternateEmail" autocomplete="email" value="${escapeHtml(form.alternateEmail || "")}" />
           </label>
           <label class="auth__field">
             <span>Contact number</span>
             <input type="tel" name="phone" data-patient-field="phone" autocomplete="tel" required value="${escapeHtml(form.phone)}" />
           </label>
           <label class="auth__field">
-            <span>${isParent ? "Child’s age" : "Age"}</span>
-            <input type="text" name="age" data-patient-field="age" inputmode="numeric" autocomplete="off" maxlength="3" required value="${escapeHtml(form.age)}" />
+            <span>${isParent ? "Child’s age" : "Age"} <em>optional</em></span>
+            <input type="text" name="age" data-patient-field="age" inputmode="numeric" autocomplete="off" maxlength="3" value="${escapeHtml(form.age)}" />
           </label>
         </div>
+        <p class="prefs-hint">${
+          isTeen
+            ? "Enter the teen’s email, the parent’s email, or both. When you send the link, choose which inbox receives it."
+            : "A second email is optional. When both are filled in, you choose which inbox receives the link."
+        }</p>
 
         <label class="auth__field">
           <span>Questionnaire type</span>
@@ -6341,9 +6782,8 @@ function renderDashboard() {
               : `<section class="dashboard__panel patient-create">
                   <h2 class="dashboard__panel-title">Sign in to add a patient</h2>
                   <p class="prefs-lead">Patient accounts can only be created by a signed-in therapist or admin.</p>
-                  <div class="clinician__actions">
-                    <button type="button" class="btn btn-primary" data-action="open-login">Sign in as therapist</button>
-                  </div>
+                  ${renderAuthMessages()}
+                  ${renderTherapistPasswordForm({ backAction: "dashboard-tab", backLabel: "Back to register", backTab: "register" })}
                 </section>`
             : `
       ${typeof Hospital !== "undefined" ? Hospital.renderSnapshotTools() : ""}
@@ -6451,7 +6891,7 @@ function currentAuthUser() {
 function resetAuthForm(role = "patient") {
   state.authForm = {
     name: "",
-    email: "",
+    email: role === "therapist" ? getClinicianEmail() : "",
     password: "",
     confirmPassword: "",
     phone: "",
@@ -6460,6 +6900,60 @@ function resetAuthForm(role = "patient") {
   state.authError = null;
   state.authNotice = null;
   state.authBusy = false;
+}
+
+function openTherapistLogin() {
+  resetAuthForm("therapist");
+  state.view = "login";
+  state.authMode = "login";
+  clearAuthResetParams();
+}
+
+function renderAuthMessages() {
+  return `
+    ${
+      state.authError
+        ? `<p class="error-banner" role="alert">${escapeHtml(state.authError)}</p>`
+        : ""
+    }
+    ${
+      state.authNotice
+        ? `<p class="auth__notice" role="status">${escapeHtml(state.authNotice)}</p>`
+        : ""
+    }
+  `;
+}
+
+function renderTherapistPasswordForm({
+  backAction = "back-home",
+  backLabel = "Back to home",
+  backTab = "",
+} = {}) {
+  const email = getClinicianEmail();
+  const password = state.authForm.role === "therapist" ? state.authForm.password : "";
+  const tabAttr = backTab ? ` data-tab="${escapeHtml(backTab)}"` : "";
+  return `
+    <form class="auth__form" data-auth-form="therapist-login">
+      <label class="auth__field">
+        <span>Account</span>
+        <input type="email" name="email" autocomplete="username" readonly tabindex="-1" value="${escapeHtml(email)}" />
+      </label>
+      <label class="auth__field">
+        <span>Password</span>
+        <input type="password" name="password" autocomplete="current-password" required autofocus value="${escapeHtml(password)}" />
+      </label>
+      <div class="auth__actions">
+        <button type="submit" class="btn btn-primary" ${state.authBusy ? "disabled" : ""}>
+          ${state.authBusy ? "Signing in…" : "Sign in"}
+        </button>
+        <button type="button" class="btn btn-secondary" data-action="${escapeHtml(backAction)}"${tabAttr}>${escapeHtml(backLabel)}</button>
+      </div>
+    </form>
+    <p class="auth__switch">
+      <button type="button" class="auth__text-btn" data-action="forgot-therapist-password">Forgot your password?</button>
+    </p>
+    <p class="auth__hint">This browser keeps you signed in for 2 hours. Patient questionnaire sign-in is unchanged.</p>
+  `;
 }
 
 function clearAuthResetParams() {
@@ -6685,6 +7179,14 @@ function renderAuthShell({ eyebrow, title, lead, body, footer = "" }) {
 function renderLogin() {
   const form = state.authForm;
   const invite = isPatientInvite();
+  if (!invite && form.role === "therapist") {
+    return renderAuthShell({
+      eyebrow: "Therapist account",
+      title: "Sign in",
+      lead: "Your account email is already filled in. Enter your password.",
+      body: renderTherapistPasswordForm(),
+    });
+  }
   return renderAuthShell({
     eyebrow: invite ? "Patient invite" : "Account",
     title: "Sign in",
@@ -6717,12 +7219,12 @@ function renderLogin() {
       ? `<p class="auth__switch">Your therapist creates your account. If you do not have a password yet, ask them to send your sign-in details.</p>`
       : `
       <p class="auth__switch">
-        <button type="button" class="auth__text-btn" data-action="open-signin-link">Email me a sign-in link</button>
-      </p>
-      <p class="auth__switch">
         <button type="button" class="auth__text-btn" data-action="open-forgot">Forgot your password?</button>
       </p>
-      <p class="auth__hint">The sign-in link opens your therapist account from your email. This browser keeps that sign-in for 14 days.</p>
+      <p class="auth__switch">
+        <button type="button" class="auth__text-btn" data-action="open-therapist-login">Therapist sign in</button>
+      </p>
+      <p class="auth__hint">Patients use the email and password from their questionnaire. Therapist sign-in uses the practice account password.</p>
       ${
         getLiveSettings().allowTherapistSignup !== false
           ? `<p class="auth__switch">
@@ -6750,7 +7252,7 @@ function renderSignInLink() {
     return renderAuthShell({
       eyebrow: "Therapist account",
       title: "Your sign-in link",
-      lead: "Open this link to sign in. It works once and expires in 24 hours. This browser then stays signed in for 14 days.",
+      lead: "Open this link to sign in. It works once and expires in 24 hours. This browser then stays signed in for 2 hours.",
       body: `
         <p class="auth__link-box">
           <a href="${escapeHtml(link)}">${escapeHtml(link)}</a>
@@ -6787,6 +7289,29 @@ function renderSignInLink() {
 
 function renderForgotPassword() {
   const form = state.authForm;
+  if (form.role === "therapist" && !isPatientInvite()) {
+    const email = getClinicianEmail();
+    return renderAuthShell({
+      eyebrow: "Therapist account",
+      title: "Forgot password",
+      lead: "We will email a link to this account so you can choose a new password. The link expires in 24 hours.",
+      body: `
+        <form class="auth__form" data-auth-form="forgot">
+          <label class="auth__field">
+            <span>Account</span>
+            <input type="email" name="email" autocomplete="username" readonly tabindex="-1" value="${escapeHtml(email)}" />
+          </label>
+          <div class="auth__actions">
+            <button type="submit" class="btn btn-primary" ${state.authBusy ? "disabled" : ""}>
+              ${state.authBusy ? "Sending…" : "Email reset link"}
+            </button>
+            <button type="button" class="btn btn-secondary" data-action="open-therapist-login">Back to sign in</button>
+          </div>
+        </form>
+      `,
+      footer: `<p class="auth__hint">The reset email is sent to ${escapeHtml(email)}.</p>`,
+    });
+  }
   return renderAuthShell({
     eyebrow: "Account",
     title: "Forgot password",
@@ -7347,6 +7872,8 @@ function renderSettingsOverviewPanel() {
         </dl>
         <p class="settings-overview__footnote">Totals are recorded on this browser only. Revenue will total here if online payments are connected later.</p>
       </section>
+
+      ${renderAdminReportExamples()}
     </div>
   `;
 }
@@ -10333,6 +10860,7 @@ function renderCoupleWorkMergeSummaries(sess, copy) {
 }
 
 function renderCoupleMerge(session = null) {
+  if (state.respondent === "couple" && !state.sampleReportPreview) queueCoupleCombinedReport();
   const copy = currentUi();
   const sess = session || ensureCoupleSession();
   const nameA = couplePartnerLabel("a", sess);
@@ -10948,8 +11476,6 @@ function renderCoupleResultsBanner() {
         <ol class="couple-next-steps__list">
           <li>${escapeHtml(copy.coupleNextStep1)}</li>
           <li>${escapeHtml(copy.coupleNextStep2)}</li>
-          <li>${escapeHtml(copy.coupleNextStep3)}</li>
-          <li>${escapeHtml(copy.coupleNextStep4)}</li>
         </ol>
         <p class="couple-next-steps__same">${escapeHtml(copy.coupleNextStepsSameDevice)}</p>
       </div>
@@ -10960,6 +11486,11 @@ function renderCoupleResultsBanner() {
     <div class="couple-results-banner no-print" role="status">
       <p><strong>${escapeHtml(copy.coupleYourTurn)} ${escapeHtml(couplePartnerLabel(state.couplePartner, session))}.</strong>
       ${bothDone || otherDone ? escapeHtml(copy.coupleBothReady) : escapeHtml(copy.coupleWaitingOther)}</p>
+      ${
+        bothDone && !couplePartnersAgreedToMerge(session)
+          ? `<p>${escapeHtml(copy.coupleMergeRefused)}</p>`
+          : ""
+      }
       ${nextSteps}
       ${bothDone ? renderCoupleCombinedSubmitPanel(session) : ""}
       <div class="couple-results-banner__actions">
@@ -15894,6 +16425,7 @@ function renderResultsSummary() {
     state.completedAt = new Date().toISOString();
   }
   ensureAssessmentArchived();
+  if (state.respondent === "couple") queueCoupleCombinedReport();
   const copy = currentUi();
   const scores = scoreAllDomains(
     state.answers,
@@ -15904,6 +16436,7 @@ function renderResultsSummary() {
   const metrics = getProfileMetrics(scores);
   const sections = readShortReportSections();
   const fromDashboard = isShortReportDashboardPreview();
+  const reportBack = sampleReportBackControl();
 
   if (shouldEmailResultsToClinician()) {
     queueMicrotask(() => ensureResultsSubmitted());
@@ -15923,7 +16456,7 @@ function renderResultsSummary() {
       ${
         fromDashboard
           ? `<div class="results-dashboard-bar no-print">
-              <button type="button" class="btn btn-secondary" data-action="back-dashboard">← Back to dashboard</button>
+              <button type="button" class="btn btn-secondary" data-action="${reportBack.action}">${escapeHtml(reportBack.arrow)}</button>
               <button type="button" class="btn btn-secondary" data-action="switch-report-full">View full report</button>
               <button type="button" class="btn btn-primary" data-action="email-clinician-report">Email report</button>
               ${state.dashboardNotice ? `<p class="auth__notice dashboard__notice" role="status">${escapeHtml(state.dashboardNotice)}</p>` : ""}
@@ -15983,8 +16516,8 @@ function renderResultsSummary() {
                   ? ""
                   : `<a class="btn btn-primary" href="${WHATSAPP_FEEDBACK_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(copy.summaryBookCta)}</a>`
               }
-              <button type="button" class="btn ${fromDashboard ? "btn-primary" : "btn-secondary"}" data-action="${fromDashboard ? "back-dashboard" : "back-home"}">${escapeHtml(
-                fromDashboard ? copy.summaryEditorBack : copy.thankYouHome
+              <button type="button" class="btn ${fromDashboard ? "btn-primary" : "btn-secondary"}" data-action="${fromDashboard ? reportBack.action : "back-home"}">${escapeHtml(
+                fromDashboard ? (sampleReportOpenedFromOverview() ? reportBack.arrow : copy.summaryEditorBack) : copy.thankYouHome
               )}</button>
               ${
                 shouldEmailResultsToClinician() && state.submissionStatus === "error"
@@ -16270,6 +16803,7 @@ function renderResults() {
   const framing = getContextFraming(state.lifeContext, state.language);
   const fromDashboard = Boolean(state.archiveReadOnly) && canAccessTherapistDashboard();
   const fromViewer = isViewerMode() && Boolean(state.sampleReportPreview || state.archiveReadOnly);
+  const reportBack = sampleReportBackControl();
   const pagePlan = buildReportPagePlan(copy, scores, metrics);
   const isParent = state.respondent === "parent";
   const isTeenProfile = state.respondent === "teen";
@@ -16363,7 +16897,7 @@ function renderResults() {
       ${
         fromDashboard
           ? `<div class="results-dashboard-bar no-print">
-              <button type="button" class="btn btn-secondary" data-action="back-dashboard">← Back to dashboard</button>
+              <button type="button" class="btn btn-secondary" data-action="${reportBack.action}">${escapeHtml(reportBack.arrow)}</button>
               <button type="button" class="btn btn-secondary" data-action="switch-report-basic">Preview short report</button>
               <button type="button" class="btn btn-primary" data-action="email-clinician-report">Email report</button>
               ${
@@ -16428,7 +16962,7 @@ function renderResults() {
       <div class="actions">
         ${
           fromDashboard
-            ? `<button class="btn btn-secondary" data-action="back-dashboard">← Dashboard</button>`
+            ? `<button class="btn btn-secondary" data-action="${reportBack.action}">${escapeHtml(reportBack.short)}</button>`
             : fromViewer
               ? `<button class="btn btn-secondary" data-action="back-home">← Back to questionnaires</button>`
               : `<button class="btn btn-secondary" data-action="back">${escapeHtml(copy.review)}</button>`
@@ -16481,7 +17015,7 @@ function render({ scrollToTop = false } = {}) {
   const viewingSavedReport = Boolean(
     (state.archiveReadOnly || state.sampleReportPreview) && canAccessTherapistDashboard()
   );
-  if (viewingSavedReport && state.view === "questionnaire") {
+  if (viewingSavedReport && state.view === "questionnaire" && !state.coupleShowMerge) {
     const resultsStep = STEPS.findIndex((step) => step.type === "results");
     if (resultsStep >= 0) state.step = resultsStep;
   }
@@ -16520,7 +17054,10 @@ function render({ scrollToTop = false } = {}) {
   );
   document.body.classList.toggle("is-sensory", state.view === "sensory");
   document.body.classList.toggle("is-clinician", state.view === "clinician");
-  document.body.classList.toggle("is-dashboard", state.view === "dashboard" || state.view === "paper-entry");
+  document.body.classList.toggle(
+    "is-dashboard",
+    state.view === "dashboard" || state.view === "paper-entry" || state.view === "teen-email-preview"
+  );
   document.body.classList.toggle("is-auth", isAuthView);
   document.body.classList.toggle("is-settings", state.view === "settings");
   document.body.classList.toggle(
@@ -16542,6 +17079,8 @@ function render({ scrollToTop = false } = {}) {
     html = typeof Hospital !== "undefined" ? Hospital.renderSnapshotKiosk() : "";
   } else if (state.view === "paper-entry") {
     html = typeof Hospital !== "undefined" ? Hospital.renderPaperEntry() : renderDashboard();
+  } else if (state.view === "teen-email-preview") {
+    html = renderTeenEmailPreview();
   } else if (state.view === "dashboard") {
     html = renderDashboard();
   } else if (state.view === "account") {
@@ -16883,9 +17422,16 @@ function bindEvents() {
           render({ scrollToTop: true });
           return;
         }
-        resetAuthForm(state.authForm.role || "patient");
+        resetAuthForm("patient");
         state.view = "login";
         clearAuthResetParams();
+        render({ scrollToTop: true });
+      } else if (action === "open-therapist-login") {
+        openTherapistLogin();
+        render({ scrollToTop: true });
+      } else if (action === "forgot-therapist-password") {
+        resetAuthForm("therapist");
+        state.view = "forgot";
         render({ scrollToTop: true });
       } else if (action === "open-signup") {
         resetAuthForm("patient");
@@ -16920,8 +17466,8 @@ function bindEvents() {
         }
         const user = currentAuthUser();
         if (!user || user.role !== "admin") {
+          openTherapistLogin();
           state.authError = "Admin access required.";
-          state.view = "login";
         } else {
           state.view = "settings";
           state.settingsTab = "overview";
@@ -17555,10 +18101,23 @@ function bindEvents() {
         render({ scrollToTop: true });
         return;
       }
-      resetAuthForm(state.authForm.role || "patient");
+      resetAuthForm("patient");
       state.view = "login";
       state.authMode = "login";
       clearAuthResetParams();
+      render({ scrollToTop: true });
+      return;
+    }
+
+    if (action === "open-therapist-login") {
+      openTherapistLogin();
+      render({ scrollToTop: true });
+      return;
+    }
+
+    if (action === "forgot-therapist-password") {
+      resetAuthForm("therapist");
+      state.view = "forgot";
       render({ scrollToTop: true });
       return;
     }
@@ -17613,8 +18172,8 @@ function bindEvents() {
       }
       const user = currentAuthUser();
       if (!user || user.role !== "admin") {
+        openTherapistLogin();
         state.authError = "Admin access required.";
-        state.view = "login";
       } else {
         state.view = "settings";
         state.settingsTab = "overview";
@@ -17673,7 +18232,8 @@ function bindEvents() {
       return;
     }
 
-    if (action === "back-dashboard") {
+    if (action === "back-dashboard" || action === "back-overview") {
+      if (action === "back-overview") state.sampleReportReturnView = "overview";
       exitArchivedReport();
       render({ scrollToTop: true });
       return;
@@ -17791,6 +18351,7 @@ function bindEvents() {
       }
       openCoupleHub({ showMerge: true });
       render({ scrollToTop: true });
+      ensureCoupleCombinedSubmitted();
       return;
     }
 
@@ -17864,14 +18425,20 @@ function bindEvents() {
 
     if (action === "preview-sample-report") {
       if (!canOpenSampleReportPreview()) return;
+      state.settingsNotice = null;
+      state.sampleReportReturnView = state.view === "settings" ? "overview" : null;
       const opened = openSampleReportPreview({
         respondent: btn.dataset.sampleRespondent || "adult",
         lifeContext: btn.dataset.sampleContext || null,
       });
       if (!opened) {
+        state.sampleReportReturnView = null;
         if (isViewerMode()) {
           state.viewerNotice = "That example report could not be opened.";
           state.view = "home";
+        } else if (state.view === "settings") {
+          state.settingsNotice = "That example report could not be opened.";
+          state.settingsTab = "overview";
         } else {
           state.dashboardNotice = "Sample report preview is not available.";
           state.view = "dashboard";
@@ -18054,7 +18621,17 @@ function bindEvents() {
     }
 
     if (action === "send-patient-email" || action === "send-patient-email-again") {
+      if (state.view === "teen-email-preview") {
+        const target = btn.dataset.deliveryEmail || "";
+        const who = target === "parent@example.com" ? "the parent" : "the teen";
+        state.dashboardNotice = `Preview only. This would send the questionnaire link to ${who}${target ? ` at ${target}` : ""}.`;
+        render();
+        document.getElementById("teen-email-preview-heading")?.scrollIntoView({ block: "start" });
+        return;
+      }
       const details = resolvePatientInviteDetails(btn);
+      if (details && btn.dataset.deliveryEmail) details.deliveryEmail = btn.dataset.deliveryEmail;
+      state.patientSendTarget = details?.deliveryEmail || details?.email || "";
       const fromDashboard = Boolean(btn.dataset.assessmentId) && state.dashboardTab === "register";
       handleSendPatientInviteEmail(details, { fromDashboard });
       return;
@@ -18087,9 +18664,10 @@ function bindEvents() {
     if (action === "copy-created-patient" || action === "copy-created-patient-link") {
       const details = state.createdPatient;
       if (!details) return;
+      const partner = btn.dataset.partner;
       const text =
         action === "copy-created-patient-link"
-          ? details.inviteUrl
+          ? (partner && details.partnerLinks?.[partner]) || details.inviteUrl
           : patientCredentialsText(details);
       const done = () => {
         state.clinicianCopyStatus = "copied";
@@ -18408,14 +18986,20 @@ function bindEvents() {
   app.addEventListener("change", (e) => {
     if (e.target.matches("[data-dash-row-action]")) {
       const select = e.target;
-      const action = select.value;
+      let action = select.value;
       if (!action) return;
+      let deliveryEmail = "";
+      if (action.startsWith("send-patient-email|")) {
+        deliveryEmail = decodeURIComponent(action.slice("send-patient-email|".length));
+        action = "send-patient-email";
+      }
       const assessmentId = select.dataset.assessmentId || "";
       select.value = "";
       const trigger = document.createElement("button");
       trigger.type = "button";
       trigger.hidden = true;
       trigger.setAttribute("data-action", action);
+      if (deliveryEmail) trigger.setAttribute("data-delivery-email", deliveryEmail);
       if (assessmentId) trigger.setAttribute("data-assessment-id", assessmentId);
       select.insertAdjacentElement("afterend", trigger);
       trigger.click();
@@ -18818,6 +19402,12 @@ function bindEvents() {
     const patientForm = e.target.closest("[data-patient-form]");
     if (patientForm) {
       e.preventDefault();
+      if (state.view === "teen-email-preview") {
+        state.dashboardNotice = "Preview only. Creating the account would keep both emails, then let you choose Email teen or Email parent.";
+        render();
+        document.getElementById("patient-created-heading")?.scrollIntoView({ block: "start" });
+        return;
+      }
       if (typeof Auth === "undefined" || !Auth.createPatientAccount) return;
       const formData = new FormData(patientForm);
       state.patientForm = {
@@ -18825,7 +19415,8 @@ function bindEvents() {
         firstName: String(formData.get("firstName") || ""),
         surname: String(formData.get("surname") || ""),
         email: String(formData.get("email") || ""),
-        emailKept: false,
+        emailKept: Boolean(String(formData.get("email") || "").trim()),
+        alternateEmail: String(formData.get("alternateEmail") || ""),
         phone: String(formData.get("phone") || ""),
         age: String(formData.get("age") || ""),
         category: String(formData.get("patient-category") || "hospital"),
@@ -18904,6 +19495,33 @@ function bindEvents() {
       return;
     }
 
+    const therapistLoginForm = e.target.closest('[data-auth-form="therapist-login"]');
+    if (therapistLoginForm) {
+      e.preventDefault();
+      const formData = new FormData(therapistLoginForm);
+      resetAuthForm("therapist");
+      state.authForm.password = String(formData.get("password") || "");
+      state.authBusy = true;
+      state.authError = null;
+      state.authNotice = null;
+      render();
+      const result = await Auth.loginUser({
+        email: getClinicianEmail(),
+        password: state.authForm.password,
+      });
+      state.authBusy = false;
+      if (!result.ok) {
+        state.authError = result.error;
+        render({ scrollToTop: true });
+        return;
+      }
+      state.authForm.password = "";
+      state.authForm.confirmPassword = "";
+      routeAfterAuth(result.user);
+      render({ scrollToTop: true });
+      return;
+    }
+
     const loginForm = e.target.closest('[data-auth-form="login"]');
     if (loginForm) {
       e.preventDefault();
@@ -18917,6 +19535,7 @@ function bindEvents() {
       const result = await Auth.loginUser({
         email: state.authForm.email,
         password: state.authForm.password,
+        inviteToken: isPatientInvite() ? state.pendingInviteToken || "" : "",
       });
       state.authBusy = false;
       if (!result.ok) {
@@ -18935,7 +19554,10 @@ function bindEvents() {
     if (forgotForm) {
       e.preventDefault();
       const formData = new FormData(forgotForm);
-      state.authForm.email = String(formData.get("email") || "");
+      state.authForm.email =
+        state.authForm.role === "therapist"
+          ? getClinicianEmail()
+          : String(formData.get("email") || "");
       state.authBusy = true;
       state.authError = null;
       state.authNotice = null;

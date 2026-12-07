@@ -16782,6 +16782,12 @@ body:not(.is-home) .account-chrome__link {
   color: var(--ink);
 }
 
+.auth__field input[readonly] {
+  background: rgba(54, 91, 70, 0.06);
+  color: var(--ink);
+  cursor: default;
+}
+
 .auth__field input:focus,
 .auth__field select:focus,
 .auth__field textarea:focus,
@@ -16929,6 +16935,35 @@ body:not(.is-home) .account-chrome__link {
   margin: 0;
   color: var(--ink);
   font-weight: 500;
+}
+
+.settings-examples {
+  margin-top: 1.15rem;
+  padding: 1.25rem 1.3rem 1.35rem;
+  border-radius: var(--radius);
+  background: rgba(250, 252, 248, 0.92);
+  border: 1px solid rgba(54, 91, 70, 0.12);
+  box-shadow: var(--shadow);
+}
+
+.settings-examples__title {
+  margin: 0 0 0.4rem;
+  font-family: var(--font-serif);
+  font-size: 1.2rem;
+  color: var(--forest);
+}
+
+.settings-examples__lead {
+  margin: 0 0 1rem;
+  max-width: 42rem;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+
+.settings-examples__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 .home-account {

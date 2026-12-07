@@ -21,14 +21,14 @@ const QUESTIONNAIRE_UI = {
     parent: "I'm a parent",
     parentDesc: "I am answering about my child’s sensory experiences.",
     couple: "We're a couple",
-    coupleDesc: "We each complete our own questionnaire — on this device or another — then compare and merge our profiles.",
+    coupleDesc: "Each partner opens their own link. When both have finished, the combined report is built.",
     coupleHubTag: "Couples trail",
     coupleHubTitle: "Two questionnaires, one shared profile",
     coupleHubDesc:
-      "Each of you completes a separate sensory questionnaire. You can do them at different times, on different phones or computers. When both are finished, we’ll bring your profiles together.",
+      "Each of you opens your own link and completes your questionnaire. You can do this at different times, on different phones. When the second person finishes, the combined report is built.",
     coupleSessionLabel: "Couple session code",
     coupleShareHint:
-      "Send your partner their personal link. They can open it later on any device. When they finish, they can send you their completion code (or you can paste it here) so both results live in this session.",
+      "Send each partner their own link. They sign in with the same email and password. When both have finished, the combined report is ready.",
     couplePartnerA: "Partner 1",
     couplePartnerB: "Partner 2",
     coupleNamePlaceholder: "First name (optional)",
@@ -56,7 +56,7 @@ const QUESTIONNAIRE_UI = {
     couplePrint: "Save or share combined report",
     coupleCombinedTitle: "Submit your combined couple report",
     coupleCombinedLead:
-      "You are the last partner to finish. Submit and combine both questionnaires so Soulful Sensory OT receives your shared report.",
+      "Both questionnaires are finished. The combined report is sent to your therapist.",
     coupleCombinedSubmit: "Submit and combine my results with my partner",
     coupleCombinedSending: "Sending your combined couple report to the therapist…",
     coupleCombinedSent: "Your combined couple report was sent successfully.",
@@ -64,17 +64,17 @@ const QUESTIONNAIRE_UI = {
       "We couldn’t send your combined couple report automatically. Please message Cayley on WhatsApp to let her know you’ve finished, and try Send again.",
     coupleNextStepsTitle: "What happens next",
     coupleNextStepsLead:
-      "You’ve finished your part. Your partner still needs to complete their own questionnaire. When they finish, they can submit and combine both results for your OT.",
+      "You’ve finished your part. Your partner opens their own link and completes theirs.",
     coupleNextStep1:
-      "Copy your partner’s link and send it to them (WhatsApp, email, or text). They can open it later on their own phone or computer.",
+      "Send your partner their link. They open it on their own phone and sign in with the same email and password.",
     coupleNextStep2:
-      "Also copy your completion code and keep it somewhere safe — or send it to them. If they finish on another device, this code lets their results join the same couple session.",
+      "When they finish, the combined report is built and sent to your therapist.",
     coupleNextStep3:
       "When they have finished, ask them to copy their completion code and send it back to you — or have them submit and combine from their results screen.",
     coupleNextStep4:
       "Return to the couple hub, paste their code under “Add a partner’s results from another device” if needed, then open the combined couple profile and submit the shared report.",
     coupleNextStepsSameDevice:
-      "If your partner will use this same device: go back to the couple hub and start their questionnaire when they are ready. After they finish, they can submit and combine both results.",
+      "If your partner is with you, go back to the couple hub and start their questionnaire on this device. When they finish, the combined report opens.",
     coupleCopyPartnerLink: "Copy partner’s link",
     couplePartnerLinkCopied: "Partner’s link copied",
     coupleBackToHub: "Back to couple hub",
@@ -1041,14 +1041,14 @@ const QUESTIONNAIRE_UI = {
     parent: "Ek is ’n ouer",
     parentDesc: "Ek antwoord oor my kind se sensoriese ervarings.",
     couple: "Ons is ’n paartjie",
-    coupleDesc: "Elkeen voltooi ons eie vraelys — op hierdie toestel of ’n ander — en daarna vergelyk en saamvoeg ons profiele.",
+    coupleDesc: "Elke vennoot maak hul eie skakel oop. Wanneer albei klaar is, word die gekombineerde verslag gebou.",
     coupleHubTag: "Paartjie-roete",
     coupleHubTitle: "Twee vraelyste, een gedeelde profiel",
     coupleHubDesc:
-      "Elkeen van julle voltooi ’n aparte sensoriese vraelys. Julle kan dit op verskillende tye, op verskillende fone of rekenaars doen. Wanneer albei klaar is, bring ons julle profiele bymekaar.",
+      "Elkeen van julle maak jul eie skakel oop en voltooi jul vraelys. Julle kan dit op verskillende tye en fone doen. Wanneer die tweede persoon klaar is, word die gekombineerde verslag gebou.",
     coupleSessionLabel: "Paartjie-sessiekode",
     coupleShareHint:
-      "Stuur jou vennoot hul eie skakel. Hulle kan dit later op enige toestel oopmaak. Wanneer hulle klaarmaak, kan hulle hul voltooiingskode vir jou stuur (of jy kan dit hier plak) sodat albei resultate in hierdie sessie leef.",
+      "Stuur vir elke vennoot hul eie skakel. Hulle meld aan met dieselfde e-pos en wagwoord. Wanneer albei klaar is, is die gekombineerde verslag gereed.",
     couplePartnerA: "Vennoot 1",
     couplePartnerB: "Vennoot 2",
     coupleNamePlaceholder: "Voornaam (opsioneel)",
@@ -1076,7 +1076,7 @@ const QUESTIONNAIRE_UI = {
     couplePrint: "Stoor of deel gekombineerde verslag",
     coupleCombinedTitle: "Dien julle gekombineerde paartjie-verslag in",
     coupleCombinedLead:
-      "Jy is die laaste vennoot wat klaargemaak het. Dien in en kombineer albei vraelyste sodat Soulful Sensory OT julle gedeelde verslag ontvang.",
+      "Albei vraelyste is klaar. Die gekombineerde verslag word aan jul terapeut gestuur.",
     coupleCombinedSubmit: "Dien in en kombineer my resultate met my vennoot",
     coupleCombinedSending: "Julle gekombineerde paartjie-verslag word aan die terapeut gestuur…",
     coupleCombinedSent: "Julle gekombineerde paartjie-verslag is suksesvol gestuur.",
@@ -1084,17 +1084,17 @@ const QUESTIONNAIRE_UI = {
       "Ons kon nie julle gekombineerde paartjie-verslag outomaties stuur nie. Stuur asseblief vir Cayley ’n WhatsApp om te sê julle is klaar, en probeer Weer stuur.",
     coupleNextStepsTitle: "Wat gebeur nou",
     coupleNextStepsLead:
-      "Jy het jou deel klaargemaak. Jou vennoot moet nog hul eie vraelys voltooi. Wanneer hulle klaarmaak, kan hulle albei resultate indien en kombineer vir julle OT.",
+      "Jy het jou deel klaargemaak. Jou vennoot maak hul eie skakel oop en voltooi hul vraelys.",
     coupleNextStep1:
-      "Kopieer jou vennoot se skakel en stuur dit vir hulle (WhatsApp, e-pos of boodskap). Hulle kan dit later op hul eie foon of rekenaar oopmaak.",
+      "Stuur jou vennoot hul skakel. Hulle maak dit op hul eie foon oop en meld aan met dieselfde e-pos en wagwoord.",
     coupleNextStep2:
-      "Kopieer ook jou voltooiingskode en hou dit veilig — of stuur dit vir hulle. As hulle op ’n ander toestel klaarmaak, laat hierdie kode hul resultate by dieselfde paartjie-sessie aansluit.",
+      "Wanneer hulle klaar is, word die gekombineerde verslag gebou en aan jul terapeut gestuur.",
     coupleNextStep3:
       "Wanneer hulle klaar is, vra hulle om hul voltooiingskode te kopieer en terug te stuur — of laat hulle vanaf hul resultate-skerm indien en kombineer.",
     coupleNextStep4:
       "Gaan terug na die paartjie-spilpunt, plak hul kode onder “Voeg ’n vennoot se resultate van ’n ander toestel by” indien nodig, open die gekombineerde paartjie-profiel, en dien die gedeelde verslag in.",
     coupleNextStepsSameDevice:
-      "As jou vennoot hierdie selfde toestel gaan gebruik: gaan terug na die paartjie-spilpunt en begin hul vraelys wanneer hulle gereed is. Nadat hulle klaarmaak, kan hulle albei resultate indien en kombineer.",
+      "As jou vennoot by jou is, gaan terug na die paartjie-spilpunt en begin hul vraelys op hierdie toestel. Wanneer hulle klaar is, maak die gekombineerde verslag oop.",
     coupleCopyPartnerLink: "Kopieer vennoot se skakel",
     couplePartnerLinkCopied: "Vennoot se skakel is gekopieer",
     coupleBackToHub: "Terug na paartjie-spilpunt",

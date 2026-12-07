@@ -172,25 +172,37 @@ function ctaButton(url, label) {
 
 function inviteCopy(options) {
   const name = firstName(options.name);
+  const questionnaire = String(options.questionnaireType || "").trim();
   return {
     eyebrow: "Questionnaire",
-    title: "Your sensory questionnaire",
-    hero: "Please complete your assigned questionnaire",
+    title: questionnaire || "Your sensory questionnaire",
+    hero: questionnaire
+      ? `Please complete this questionnaire: ${questionnaire}`
+      : "Please complete your assigned questionnaire",
     bodyHtml: `
       <p style="margin:0 0 16px;font-family:${FONTS.serif};font-size:22px;line-height:1.35;color:${COLORS.forest};">Dear ${escapeHtml(
         name
       )},</p>
       <p style="margin:0 0 16px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
-        An account has been created for you at <strong>Soulful Sensory OT</strong> so you can complete a sensory questionnaire.
+        ${
+          options.partnerUrlA && options.partnerUrlB
+            ? "An account has been created at <strong>Soulful Sensory OT</strong> so each partner can complete a sensory questionnaire."
+            : "An account has been created for you at <strong>Soulful Sensory OT</strong> so you can complete a sensory questionnaire."
+        }
       </p>
       <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
-        Open the button below, then sign in with the email and password in this message. This password was created only for you. It will not work for anyone else, so please do not share it.
+        ${
+          options.partnerUrlA && options.partnerUrlB
+            ? "Each partner opens their own button below, then signs in with the email and password in this message."
+            : "Open the button below, then sign in with the email and password in this message. This password was created only for you. It will not work for anyone else, so please do not share it."
+        }
       </p>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px;background:${COLORS.cream};border:1px solid ${COLORS.line};border-radius:14px;">
         <tr>
           <td style="padding:18px 22px;">
-            ${headingHtml("Your questionnaire")}
+            ${headingHtml(questionnaire || "Your questionnaire")}
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+              ${detailRow("Questionnaire", questionnaire)}
               ${detailRow("Email", options.email)}
               ${detailRow("Password", options.password)}
               ${detailRow("Expires", options.expiresAt || "14 days from today")}
@@ -198,13 +210,25 @@ function inviteCopy(options) {
           </td>
         </tr>
       </table>
-      ${ctaButton(options.inviteUrl, "Sign in to the questionnaire")}
+      ${
+        options.partnerUrlA && options.partnerUrlB
+          ? `<p style="margin:0 0 16px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
+              Each partner opens their own link and signs in with the email and password above. When both have finished, the combined report is built.
+            </p>
+            ${ctaButton(options.partnerUrlA, "Partner 1 — open questionnaire")}
+            <p style="margin:0 0 8px;font-family:${FONTS.sans};font-size:14px;line-height:1.6;color:${COLORS.muted};">If the button does not work, copy Partner 1’s link:</p>
+            <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:13px;line-height:1.5;color:${COLORS.button};word-break:break-all;">${escapeHtml(options.partnerUrlA)}</p>
+            ${ctaButton(options.partnerUrlB, "Partner 2 — open questionnaire")}
+            <p style="margin:0 0 8px;font-family:${FONTS.sans};font-size:14px;line-height:1.6;color:${COLORS.muted};">If the button does not work, copy Partner 2’s link:</p>
+            <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:13px;line-height:1.5;color:${COLORS.button};word-break:break-all;">${escapeHtml(options.partnerUrlB)}</p>`
+          : `${ctaButton(options.inviteUrl, "Sign in to the questionnaire")}
       <p style="margin:0 0 8px;font-family:${FONTS.sans};font-size:14px;line-height:1.6;color:${COLORS.muted};">
         If the button does not work, copy this link into your browser:
       </p>
       <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:13px;line-height:1.5;color:${COLORS.button};word-break:break-all;">${escapeHtml(
         options.inviteUrl || ""
-      )}</p>
+      )}</p>`
+      }
       <p style="margin:0;font-family:${FONTS.sans};font-size:16px;line-height:1.6;color:${COLORS.forest};">Kind regards,<br>Cayley Alberts<br>Occupational Therapist<br>Soulful Sensory OT</p>
     `,
   };

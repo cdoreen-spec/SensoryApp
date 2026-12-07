@@ -36,6 +36,31 @@ test("the same email can hold more than one patient questionnaire", () => {
   assert.equal(merged.filter((user) => user.email === "family@example.com").length, 3);
 });
 
+test("the same email can be sent the same questionnaire more than once", () => {
+  const first = {
+    id: "teen-a",
+    email: "family@example.com",
+    role: "patient",
+    questionnaireType: "teen",
+    lifeContext: "home",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+  };
+  const second = {
+    id: "teen-b",
+    email: "family@example.com",
+    role: "patient",
+    questionnaireType: "teen",
+    lifeContext: "home",
+    updatedAt: "2026-10-04T00:00:00.000Z",
+  };
+  const merged = mergeUsers([first], [second]);
+  assert.equal(merged.length, 2);
+  assert.deepEqual(
+    merged.map((user) => user.id).sort(),
+    ["teen-a", "teen-b"]
+  );
+});
+
 test("a second copy of the same questionnaire keeps its own account", () => {
   const first = {
     id: "adult-a",

@@ -94,7 +94,7 @@ const SsotBackend = (() => {
     return Boolean(configuredUrl());
   }
 
-  const STAFF_SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+  const STAFF_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
   function readPersistedSessionToken() {
     try {
@@ -334,11 +334,12 @@ const SsotBackend = (() => {
     return { ok: true, user: data.user };
   }
 
-  async function login(email, password) {
+  async function login(email, password, inviteToken) {
     const data = await request({
       action: "login",
       email,
       password,
+      inviteToken: inviteToken || "",
       localSnapshot: localSnapshot(),
     });
     if (!data.ok) return data;
@@ -479,6 +480,8 @@ const SsotBackend = (() => {
     name,
     kind,
     inviteUrl,
+    partnerUrlA,
+    partnerUrlB,
     resetUrl,
     questionnaireType,
     expiresAt,
@@ -509,6 +512,8 @@ const SsotBackend = (() => {
       message,
       name,
       inviteUrl,
+      partnerUrlA,
+      partnerUrlB,
       resetUrl,
       questionnaireType,
       expiresAt,

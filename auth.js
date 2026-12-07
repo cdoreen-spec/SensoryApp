@@ -143,7 +143,11 @@ function publicUser(user) {
     name: user.name,
     firstName: user.firstName || "",
     surname: user.surname || "",
-    email: user.email,
+    email: user.role === "patient" && user.emailKept === false ? "" : user.email || "",
+    alternateEmail:
+      user.role === "patient" && user.emailKept === false ? "" : user.alternateEmail || "",
+    emailLabel: user.emailLabel || "",
+    alternateEmailLabel: user.alternateEmailLabel || "",
     role: user.role,
     status: user.status,
     phone: user.phone || "",
@@ -294,7 +298,7 @@ function saveSettings(partial) {
   return next;
 }
 
-const STAFF_SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const STAFF_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
 function isStaffRole(role) {
   return role === AUTH_ROLES.therapist || role === AUTH_ROLES.admin;
@@ -510,13 +514,14 @@ async function loginWithInviteToken(token) {
   return { ok: true, user: publicUser(user) };
 }
 
-async function loginUser({ email, password }) {
+async function loginUser({ email, password, inviteToken = "" }) {
   await ensureAdminSeed();
   const normalizedEmail = normalizeEmail(email);
   const trimmedPassword = String(password || "");
+  const token = String(inviteToken || "").trim();
   if (practiceServerReady()) {
     try {
-      const remote = await SsotBackend.login(normalizedEmail, trimmedPassword);
+      const remote = await SsotBackend.login(normalizedEmail, trimmedPassword, token);
       if (!remote?.ok || !remote.user?.id) {
         return { ok: false, error: remote?.error || "Incorrect email or password." };
       }
@@ -527,7 +532,38 @@ async function loginUser({ email, password }) {
     }
   }
   const users = getUsers();
-  const candidates = users.filter((u) => u.email === normalizedEmail);
+  let candidates = users.filter((u) => u.email === normalizedEmail);
+  if (token) {
+    const invited = users.find((u) => u.inviteToken && u.inviteToken === token);
+    if (!invited || invited.role !== AUTH_ROLES.patient) {
+      return { ok: false, error: "This questionnaire link is not valid." };
+    }
+    if (invited.email !== normalizedEmail) {
+      return { ok: false, error: "Use the email and password sent for this questionnaire." };
+    }
+    if (isPatientAssignmentExpired(invited)) {
+      return { ok: false, error: "This questionnaire invitation has expired." };
+    }
+    if (!(await passwordMatchesLocal(trimmedPassword, invited))) {
+      let otherMatch = false;
+      for (const candidate of users) {
+        if (candidate.id === invited.id || candidate.email !== normalizedEmail) continue;
+        if (await passwordMatchesLocal(trimmedPassword, candidate)) {
+          otherMatch = true;
+          break;
+        }
+      }
+      if (otherMatch) {
+        return {
+          ok: false,
+          error:
+            "That password is for a different questionnaire sent to this email. Use the password in the email for this link.",
+        };
+      }
+      return { ok: false, error: "Incorrect email or password." };
+    }
+    candidates = [invited];
+  }
   if (!candidates.length) return { ok: false, error: "Incorrect email or password." };
 
   const authenticated = [];
@@ -600,7 +636,7 @@ async function createPatientAccount({
   firstName,
   surname,
   email,
-  emailKept = false,
+  alternateEmail = "",
   phone,
   age,
   questionnaireType,
@@ -626,11 +662,13 @@ async function createPatientAccount({
   const patientCategory = !isAdmin || category === "hospital" ? "hospital" : "private";
   const hospital = patientCategory === "hospital";
   const code = hospital ? normaliseClientCode(clientCode) : "";
-  const keepEmail = !hospital && emailKept === true;
   const trimmedFirst = hospital ? "" : String(firstName || "").trim();
   const trimmedSurname = hospital ? "" : String(surname || "").trim();
   const fullName = [trimmedFirst, trimmedSurname].filter(Boolean).join(" ");
-  const normalizedEmail = keepEmail ? normalizeEmail(email) : "";
+  const isTeen =
+    resolveQuestionnaireAssignment(String(questionnaireType || "").trim(), lifeContext)?.questionnaireType === "teen";
+  let normalizedEmail = hospital ? "" : normalizeEmail(email);
+  let normalizedAlternate = hospital ? "" : normalizeEmail(alternateEmail);
   const trimmedPhone = hospital ? "" : String(phone || "").trim();
   const trimmedAge = String(age || "").trim();
   const trimmedReason = hospital ? "" : String(reasonForReferral || "").trim();
@@ -639,6 +677,7 @@ async function createPatientAccount({
   if (!resolved) {
     return { ok: false, error: "Please choose a questionnaire." };
   }
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (hospital) {
     if (!/^[A-Z0-9][A-Z0-9-]{1,31}$/.test(code)) {
       return { ok: false, error: "Enter a client code such as MHF-0142. Use letters, numbers and hyphens." };
@@ -654,8 +693,16 @@ async function createPatientAccount({
   } else if (!trimmedFirst) {
     return { ok: false, error: "Please enter the patient’s name." };
   }
-  if (keepEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+  if (!hospital && isTeen && !normalizedEmail && normalizedAlternate) {
+    normalizedEmail = normalizedAlternate;
+    normalizedAlternate = "";
+  }
+  if (normalizedAlternate && normalizedAlternate === normalizedEmail) normalizedAlternate = "";
+  if (normalizedEmail && !emailPattern.test(normalizedEmail)) {
     return { ok: false, error: "Enter a valid email address, or leave it blank." };
+  }
+  if (normalizedAlternate && !emailPattern.test(normalizedAlternate)) {
+    return { ok: false, error: "Please enter a valid second email address." };
   }
   let ageValue = "";
   if (trimmedAge) {
@@ -665,12 +712,17 @@ async function createPatientAccount({
     }
     ageValue = String(Math.round(ageNumber));
   }
-  if (normalizedEmail && findStaffByEmail(normalizedEmail)) {
+  if (
+    (normalizedEmail && findStaffByEmail(normalizedEmail)) ||
+    (normalizedAlternate && findStaffByEmail(normalizedAlternate))
+  ) {
     return {
       ok: false,
       error: "This email is used for a therapist or admin sign-in. Leave it blank, or use a different address.",
     };
   }
+  const emailLabel = normalizedEmail && isTeen ? (normalizeEmail(email) ? "teen" : "parent") : "";
+  const alternateEmailLabel = normalizedAlternate ? (isTeen ? "parent" : "second") : "";
 
   const password = createTemporaryPassword();
   const salt = createSalt();
@@ -684,7 +736,10 @@ async function createPatientAccount({
     firstName: trimmedFirst,
     surname: trimmedSurname,
     email: normalizedEmail,
-    emailKept: keepEmail,
+    emailKept: Boolean(normalizedEmail),
+    alternateEmail: normalizedAlternate,
+    emailLabel,
+    alternateEmailLabel,
     role: AUTH_ROLES.patient,
     status: AUTH_STATUS.active,
     phone: trimmedPhone,
@@ -703,6 +758,7 @@ async function createPatientAccount({
     assessmentId: assessmentId || null,
     reportVisibility: String(reportVisibility || "").trim(),
     passwordCustomized: true,
+    temporaryPassword: password,
     salt,
     passwordHash,
     createdAt: now,
@@ -720,6 +776,41 @@ async function createPatientAccount({
     password,
     expiryDays: days,
   };
+}
+
+async function setPatientDeliveryEmail(userId, email) {
+  const actor = getCurrentUser();
+  if (!actor || (actor.role !== AUTH_ROLES.admin && actor.role !== AUTH_ROLES.therapist)) {
+    return { ok: false, error: "Sign in as a therapist to choose where this questionnaire is sent." };
+  }
+  const chosen = normalizeEmail(email);
+  if (!chosen || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(chosen)) {
+    return { ok: false, error: "Please enter a valid email address." };
+  }
+  if (findStaffByEmail(chosen)) {
+    return {
+      ok: false,
+      error: "This email is used for a therapist or admin sign-in. Use the email the questionnaire should be sent to.",
+    };
+  }
+  const users = getUsers();
+  const user = users.find((entry) => entry.id === userId);
+  if (!user || user.role !== AUTH_ROLES.patient) {
+    return { ok: false, error: "Patient account not found." };
+  }
+  if (user.email === chosen) return { ok: true, user: publicUser(user) };
+  if (normalizeEmail(user.alternateEmail) !== chosen) {
+    return { ok: false, error: "Choose the teen’s email or the parent’s email saved for this questionnaire." };
+  }
+  const previousEmail = user.email;
+  const previousLabel = user.emailLabel || "";
+  user.email = chosen;
+  user.emailLabel = user.alternateEmailLabel || "";
+  user.alternateEmail = previousEmail;
+  user.alternateEmailLabel = previousLabel;
+  user.updatedAt = new Date().toISOString();
+  saveUsers(users);
+  return { ok: true, user: publicUser(user) };
 }
 
 async function resetPatientPassword(userId) {
@@ -998,6 +1089,14 @@ function logoutUser() {
   if (typeof SsotBackend !== "undefined" && typeof SsotBackend.clearSession === "function") {
     SsotBackend.clearSession();
   }
+}
+
+function patientTemporaryPassword(userId) {
+  const actor = getCurrentUser();
+  if (!actor || (actor.role !== AUTH_ROLES.admin && actor.role !== AUTH_ROLES.therapist)) return "";
+  const user = getUsers().find((entry) => entry.id === userId);
+  if (!user || user.role !== AUTH_ROLES.patient) return "";
+  return String(user.temporaryPassword || "");
 }
 
 function listUsers() {
@@ -1286,6 +1385,8 @@ const Auth = {
   setPatientAccess,
   isolatePatientSession,
   linkExpiryDays,
+  setPatientDeliveryEmail,
+  patientTemporaryPassword,
   resetPatientPassword,
   markPatientScreeningComplete,
   setPatientAssessmentId,

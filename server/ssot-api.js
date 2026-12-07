@@ -18,8 +18,9 @@ const STATUS = Object.freeze({
 });
 
 const { buildEmailHtml, emailAttachments } = require("./email-layout");
-const { therapistSummaryAttachment } = require("./therapist-summary");
+const { therapistSummaryAttachment, coupleScoreSummaryAttachment } = require("./therapist-summary");
 const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const STAFF_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 const RESET_TTL_MS = 24 * 60 * 60 * 1000;
 const DATA_DIR = path.join(__dirname, "..", "data");
 const FILE_STORE_PATH = process.env.SSOT_STORE_PATH || path.join(DATA_DIR, "store.json");
@@ -103,6 +104,10 @@ function publicUser(user) {
     firstName: user.firstName || "",
     surname: user.surname || "",
     email: user.role === ROLES.patient && user.emailKept === false ? "" : user.email || "",
+    alternateEmail:
+      user.role === ROLES.patient && user.emailKept === false ? "" : user.alternateEmail || "",
+    emailLabel: user.emailLabel || "",
+    alternateEmailLabel: user.alternateEmailLabel || "",
     role: user.role,
     status: user.status,
     phone: user.phone || "",
@@ -290,12 +295,6 @@ function seedAdmin(state) {
     (user) => normalizeEmail(user.email) === email && user.role !== ROLES.patient
   );
   let changed = false;
-  for (const user of state.users || []) {
-    if (user && user.temporaryPassword) {
-      delete user.temporaryPassword;
-      changed = true;
-    }
-  }
   if (!existing) {
     if (password.length < 8) return changed;
     const salt = createSalt();
@@ -471,6 +470,7 @@ function mergeUserFields(current, incoming, id) {
     if (current.createdByUserId) merged.createdByUserId = current.createdByUserId;
     if (incoming.emailKept === false) {
       merged.email = "";
+      merged.alternateEmail = "";
       merged.emailKept = false;
     } else if (incoming.emailKept !== true && current.emailKept === true) {
       merged.email = current.email;
@@ -685,14 +685,20 @@ function getSessionUser(state, token) {
   return user;
 }
 
-function issueSession(state, user, ttl = SESSION_TTL_MS) {
+function issueSession(state, user, ttl) {
+  const duration =
+    Number.isFinite(ttl) && ttl > 0
+      ? ttl
+      : user.role === ROLES.admin || user.role === ROLES.therapist
+        ? STAFF_SESSION_TTL_MS
+        : SESSION_TTL_MS;
   pruneSessions(state);
   const token = createSessionToken();
   state.sessions[token] = {
     userId: user.id,
     role: user.role,
     createdAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + ttl).toISOString(),
+    expiresAt: new Date(Date.now() + duration).toISOString(),
   };
   return token;
 }
@@ -719,6 +725,8 @@ async function sendGmail({
   name,
   kind,
   inviteUrl,
+  partnerUrlA,
+  partnerUrlB,
   resetUrl,
   questionnaireType,
   expiresAt,
@@ -755,22 +763,28 @@ async function sendGmail({
         },
       });
   let summaryFile = null;
+  let coupleScoreFile = null;
   if ((kind || "") === "report") {
     try {
-      summaryFile = therapistSummaryAttachment(summaryRecords);
+      coupleScoreFile = coupleScoreSummaryAttachment(summaryRecords);
+      summaryFile = coupleScoreFile || therapistSummaryAttachment(summaryRecords);
     } catch (err) {
       console.error(`Therapist summary attachment failed: ${err.message}`);
     }
   }
-  const summaryNote = summaryFile
-    ? "A one-page therapist summary is attached."
-    : "";
+  const summaryNote = coupleScoreFile
+    ? "A one-page summary of each partner’s sensory scores is attached."
+    : summaryFile
+      ? "A one-page therapist summary is attached."
+      : "";
   const template = {
     kind: kind || "",
     subject,
     message,
     name,
     inviteUrl,
+    partnerUrlA,
+    partnerUrlB,
     resetUrl,
     questionnaireType,
     expiresAt,
@@ -932,11 +946,94 @@ function completionReport(item, origin) {
   };
 }
 
+function couplePartnerDisplayName(session, partner) {
+  const slot = session?.partners?.[partner] || {};
+  return (
+    String(slot.label || slot.demographics?.name || "").trim() ||
+    (partner === "b" ? "Partner 2" : "Partner 1")
+  );
+}
+
+function coupleSlotRecord(session, partner) {
+  const slot = session?.partners?.[partner];
+  if (!slot || slot.status !== "complete" || !slot.answers) return null;
+  const name = couplePartnerDisplayName(session, partner);
+  return {
+    id: slot.assessmentId || `${session.id}-${partner}`,
+    respondent: "couple",
+    language: slot.language || "en",
+    lifeContext: "",
+    coupleId: session.id,
+    couplePartner: partner,
+    completedAt: slot.completedAt || "",
+    idealSaturday: slot.idealSaturday || slot.coupleWork?.rechargingSaturday || "",
+    sensoryChange: slot.sensoryChange || "",
+    answers: slot.answers,
+    demographics: { name, ...(slot.demographics || {}) },
+    coupleWork: slot.coupleWork || null,
+    summary: { ...(slot.summary || {}), patientName: name },
+  };
+}
+
+function reportUrlFor(origin, assessmentId) {
+  const base = String(origin || process.env.APP_ORIGIN || "").trim().replace(/\/$/, "");
+  if (!base || !assessmentId) return "";
+  try {
+    const url = new URL(base);
+    url.search = "";
+    url.hash = "";
+    url.searchParams.set("report", assessmentId);
+    return url.toString();
+  } catch (_) {
+    return "";
+  }
+}
+
+async function emailCombinedCoupleReports(state, origin) {
+  for (const [id, session] of Object.entries(state.coupleSessions?.sessions || {})) {
+    if (!session || session.combinedReportEmailedAt) continue;
+    if (!coupleSessionBothComplete(state, id)) continue;
+    const nameA = couplePartnerDisplayName(session, "a");
+    const nameB = couplePartnerDisplayName(session, "b");
+    const records = ["a", "b"].map((partner) => coupleSlotRecord(session, partner)).filter(Boolean);
+    const links = records
+      .map((record) => {
+        const url = reportUrlFor(origin, record.id);
+        if (!url) return "";
+        const label = record.couplePartner === "b" ? "Partner 2" : "Partner 1";
+        return `${label}: ${url}`;
+      })
+      .filter(Boolean);
+    const intro =
+      "Both partners have finished. A one-page summary of each partner’s sensory scores is attached. Each link opens that partner’s saved report.";
+    try {
+      await sendGmail({
+        to: clinicianEmail(),
+        subject: `Completed: ${nameA} & ${nameB} — Combined couple sensory report`,
+        message: [intro, ...links].filter(Boolean).join("\n"),
+        name: `${nameA} & ${nameB}`,
+        kind: "report",
+        intro,
+        sections: [
+          { heading: "Completion notice", rows: [["Partner 1", nameA], ["Partner 2", nameB]] },
+          links.length ? { heading: "View these reports", text: links.join("\n") } : null,
+        ].filter(Boolean),
+        reportUrl: reportUrlFor(origin, records[0]?.id),
+        summaryRecords: records,
+      });
+      session.combinedReportEmailedAt = new Date().toISOString();
+      console.log(`Combined couple report emailed for ${nameA} & ${nameB}`);
+    } catch (err) {
+      console.error(`Combined couple report email failed for ${id}: ${err.message}`);
+    }
+  }
+}
+
 async function emailNewlyCompleted(beforeItems, items, origin) {
   const before = new Map((beforeItems || []).filter((item) => item?.id).map((item) => [item.id, item]));
   for (const item of items || []) {
     if (!isCompleteAssessment(item) || item.reportEmailedAt) continue;
-    // Couple results are emailed once, when the last partner submits the combined report.
+    // Couple results are emailed once, as the combined report, when both partners are saved.
     if (item.respondent === "couple") continue;
     const previous = before.get(item.id);
     if (previous && isCompleteAssessment(previous)) continue;
@@ -1112,7 +1209,38 @@ function applyStaffPush(state, actor, body) {
 async function handleLogin(state, body, origin) {
   const email = normalizeEmail(body.email);
   const password = String(body.password || "");
-  const candidates = state.users.filter((entry) => entry.email === email);
+  const inviteToken = String(body.inviteToken || "").trim();
+  let candidates = state.users.filter((entry) => entry.email === email);
+  if (inviteToken) {
+    const invited = (state.users || []).find((entry) => entry.inviteToken && entry.inviteToken === inviteToken);
+    if (!invited || invited.role !== ROLES.patient) {
+      return json(401, { ok: false, error: "This questionnaire link is not valid." });
+    }
+    if (email && invited.email !== email) {
+      return json(401, { ok: false, error: "Use the email and password sent for this questionnaire." });
+    }
+    const expires = Date.parse(invited.expiresAt || "") || 0;
+    if (expires && expires < Date.now()) {
+      return json(403, { ok: false, error: "This questionnaire invitation has expired." });
+    }
+    if (!passwordMatches(password, invited.salt, invited.passwordHash)) {
+      const otherMatch = state.users.some(
+        (entry) =>
+          entry.id !== invited.id &&
+          normalizeEmail(entry.email) === invited.email &&
+          passwordMatches(password, entry.salt, entry.passwordHash)
+      );
+      if (otherMatch) {
+        return json(401, {
+          ok: false,
+          error:
+            "That password is for a different questionnaire sent to this email. Use the password in the email for this link.",
+        });
+      }
+      return json(401, { ok: false, error: "Incorrect email or password." });
+    }
+    candidates = [invited];
+  }
   const authenticated = candidates.filter((entry) =>
     passwordMatches(password, entry.salt, entry.passwordHash)
   );
@@ -1133,6 +1261,7 @@ async function handleLogin(state, body, origin) {
   if (isStaff(user) && body.localSnapshot) {
     applyStaffPush(state, user, body.localSnapshot);
     await emailNewlyCompleted(beforeAssessments, state.assessments.items, origin);
+    await emailCombinedCoupleReports(state, origin);
   }
   user.lastLoginAt = new Date().toISOString();
   if (user.temporaryPassword) delete user.temporaryPassword;
@@ -1269,6 +1398,7 @@ async function handlePush(state, body, origin) {
   if (isStaff(user)) {
     applyStaffPush(state, user, body);
     await emailNewlyCompleted(beforeAssessments, state.assessments.items, origin);
+    await emailCombinedCoupleReports(state, origin);
     await saveState(state);
     return json(200, { ok: true, ...staffSnapshot(state, user) });
   }
@@ -1303,6 +1433,7 @@ async function handlePush(state, body, origin) {
     state.coupleSessions.sessions = mergeCoupleSessions(state.coupleSessions.sessions, allowedSessions);
   }
   await emailNewlyCompleted(beforeAssessments, state.assessments.items, origin);
+  await emailCombinedCoupleReports(state, origin);
   await saveState(state);
   return json(200, { ok: true, ...patientSnapshot(state, user) });
 }
@@ -1350,6 +1481,8 @@ async function handleSendEmail(state, body, origin) {
     name: body.name,
     kind: body.kind,
     inviteUrl: replacePrivateOrigin(body.inviteUrl, origin),
+    partnerUrlA: replacePrivateOrigin(body.partnerUrlA, origin),
+    partnerUrlB: replacePrivateOrigin(body.partnerUrlB, origin),
     resetUrl: replacePrivateOrigin(body.resetUrl, origin),
     reportUrl: replacePrivateOrigin(body.reportUrl, origin),
     questionnaireType: body.questionnaireType,
