@@ -97,6 +97,8 @@ const state = {
   tourCapture: false,
   /** Which screen the tour is drawing: home | questions | results | dashboard */
   tourCaptureMode: null,
+  /** Opens the register on the Quick Snapshot code, with no patient records. */
+  snapshotPreview: false,
   /** In-memory sample rows for the tour's therapist scene. Never stored. */
   tourDashboardItems: null,
   /**
@@ -4365,6 +4367,17 @@ function isTourLink() {
 
 function readInviteFromUrl() {
   const params = new URLSearchParams(window.location.search);
+  if (params.get("snapshot") === "1") {
+    state.snapshotPreview = true;
+    state.tourCapture = true;
+    state.tourCaptureMode = "dashboard";
+    state.tourDashboardItems = [];
+    state.view = "dashboard";
+    state.dashboardTab = "register";
+    state.dashboardSearch = "";
+    state.dashboardNotice = null;
+    return;
+  }
   if (params.get("preview") === "teen-emails") {
     state.view = "teen-email-preview";
     state.patientForm = {
@@ -20034,8 +20047,11 @@ async function bootApp() {
   }
 
   openCoupleMergeFromLocation();
-  if (typeof Hospital !== "undefined" && Hospital.resumeKiosk) Hospital.resumeKiosk();
+  if (typeof Hospital !== "undefined" && Hospital.resumeKiosk && !state.snapshotPreview) Hospital.resumeKiosk();
   render();
+  if (state.snapshotPreview) {
+    document.querySelector(".snapshot-tools")?.scrollIntoView({ block: "center" });
+  }
   if (state._openSavedReportPreview) {
     delete state._openSavedReportPreview;
     const couple = Boolean(state.coupleShowMerge);
