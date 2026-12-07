@@ -811,8 +811,141 @@ function therapistSummaryAttachment(records) {
   };
 }
 
+function coupleScoreWord(sense, language) {
+  if (sense?.tone === "low") return language === "af" ? "Sensitief" : "Sensitive";
+  if (sense?.tone === "high") return language === "af" ? "Soekend" : "Seeking";
+  return language === "af" ? "Neutraal" : "Neutral";
+}
+
+function coupleScorePages(records) {
+  const couple = (Array.isArray(records) ? records : []).filter(
+    (record) => record && record.respondent === "couple" && record.answers
+  );
+  couple.sort((a, b) => {
+    const order = { a: 0, b: 1 };
+    return (order[a.couplePartner] ?? 2) - (order[b.couplePartner] ?? 2);
+  });
+  if (couple.length < 2) return [];
+  return buildSummaryPages(couple.slice(0, 2));
+}
+
+function renderCoupleScoreSummaryHtml(records) {
+  const pages = coupleScorePages(records);
+  if (pages.length < 2) return "";
+  const lang = pages[0].language === "af" ? "af" : "en";
+  const copy = copyFor(lang);
+  const title = pages.map((page) => page.name).join(" & ");
+  const columns = pages
+    .map((page) => {
+      const rows = page.senses
+        .map(
+          (sense) => `<li><span>${escapeHtml(sense.name)}</span><b class="score score--${escapeHtml(
+            sense.tone || "medium"
+          )}">${escapeHtml(coupleScoreWord(sense, lang))}</b></li>`
+        )
+        .join("");
+      return `<section class="partner">
+        <h2>${escapeHtml(page.name)}</h2>
+        <p class="trail trail--${escapeHtml(page.trail.id)}"><em>${escapeHtml(copy.trailLabel)}</em> <b>${escapeHtml(
+          page.trail.name
+        )}</b></p>
+        <ul>${rows}</ul>
+      </section>`;
+    })
+    .join("");
+  return `<!DOCTYPE html>
+<html lang="${lang}">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(title)} — ${escapeHtml(copy.kicker)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 0; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      background: #e4ece3;
+      color: #2a332c;
+      font-family: "Segoe UI", Helvetica, Arial, sans-serif;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .sheet {
+      width: 210mm;
+      height: 297mm;
+      margin: 0 auto;
+      padding: 12mm 14mm 10mm;
+      background: #fffcf8;
+      border-top: 6px solid #244b38;
+      overflow: hidden;
+      page-break-after: avoid;
+      break-after: avoid;
+    }
+    .letterhead { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px solid #d7e0d4; }
+    .logo { width: 16mm; height: 16mm; object-fit: cover; border-radius: 2px; }
+    .practice-name { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 15px; color: #244b38; }
+    .practice-line { margin: 1px 0 0; color: #5c675e; font-size: 11px; }
+    h1 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 26px; font-weight: 400; color: #244b38; }
+    .meta { margin: 6px 0 0; color: #5c675e; font-size: 13px; }
+    .partners { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 16px; }
+    .partner { padding: 12px 12px 8px; background: #fff; border: 1px solid #e1e8df; border-top: 4px solid #244b38; }
+    .partner h2 { margin: 0 0 8px; font-family: Georgia, "Times New Roman", serif; font-size: 18px; font-weight: 400; color: #244b38; }
+    .trail { margin: 0 0 10px; font-size: 13px; color: #3d4a40; }
+    .trail em { font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #5c675e; }
+    .trail b { font-weight: 700; color: #244b38; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid #e7eee6; font-size: 13px; }
+    .score { flex: none; min-width: 78px; text-align: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+    .score--low { color: #244b38; background: #e5f0e8; }
+    .score--medium { color: #3d5f84; background: #e7eef6; }
+    .score--high { color: #8a4a42; background: #f6eee9; }
+    .foot { margin-top: 16px; color: #5c675e; font-size: 12px; font-style: italic; }
+    @media screen {
+      body { padding: 24px 12px 40px; }
+      .sheet { width: min(210mm, 100%); height: auto; overflow: visible; }
+    }
+    @media screen and (max-width: 720px) {
+      .partners { grid-template-columns: 1fr; }
+    }
+    @media print {
+      html, body { background: #fff; }
+      .sheet { box-shadow: none; width: 210mm; height: 297mm; overflow: hidden; }
+    }
+  </style>
+</head>
+<body>
+  <article class="sheet">
+    ${letterheadHtml()}
+    <h1>${escapeHtml(title)}</h1>
+    <p class="meta">${escapeHtml(copy.respondent.couple)} · ${escapeHtml(copy.systems)}</p>
+    <div class="partners">${columns}</div>
+    <p class="foot">${escapeHtml(copy.foot)}</p>
+  </article>
+</body>
+</html>`;
+}
+
+function coupleScoreSummaryAttachment(records) {
+  const pages = coupleScorePages(records);
+  if (pages.length < 2) return null;
+  const html = renderCoupleScoreSummaryHtml(records);
+  if (!html) return null;
+  const slug = pages
+    .map((page) => page.name)
+    .join("-and-")
+    .replace(/[^\w]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 60);
+  return {
+    filename: `${slug || "couple"}-sensory-scores.html`,
+    content: html,
+    contentType: "text/html; charset=utf-8",
+  };
+}
+
 module.exports = {
   buildSummaryPages,
   renderTherapistSummaryHtml,
+  renderCoupleScoreSummaryHtml,
   therapistSummaryAttachment,
+  coupleScoreSummaryAttachment,
 };

@@ -1,6 +1,10 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { buildSummaryPages, renderTherapistSummaryHtml } = require("../server/therapist-summary");
+const {
+  buildSummaryPages,
+  renderTherapistSummaryHtml,
+  renderCoupleScoreSummaryHtml,
+} = require("../server/therapist-summary");
 
 function adultAnswers() {
   const auditory = Array(12).fill(false);
@@ -87,4 +91,35 @@ test("card sheet keeps sensory results, Saturday, and the separate yes and no an
   assert.ok(["observer", "adaptor", "explorer"].includes(page.trail.id));
   assert.match(html, new RegExp(page.trail.name));
   assert.match(html, /A closer look/);
+});
+
+test("a finished couple gets one page of both partners' sensory scores", () => {
+  const html = renderCoupleScoreSummaryHtml([
+    {
+      respondent: "couple",
+      couplePartner: "b",
+      language: "en",
+      answers: adultAnswers(),
+      demographics: { name: "Jordan Ndlovu" },
+      summary: { patientName: "Jordan Ndlovu" },
+    },
+    {
+      respondent: "couple",
+      couplePartner: "a",
+      language: "en",
+      answers: adultAnswers(),
+      demographics: { name: "Taylor Ndlovu" },
+      summary: { patientName: "Taylor Ndlovu" },
+    },
+  ]);
+  assert.equal(html.match(/class="sheet"/g).length, 1);
+  assert.match(html, /Taylor Ndlovu/);
+  assert.match(html, /Jordan Ndlovu/);
+  const taylorAt = html.indexOf("Taylor Ndlovu");
+  const jordanAt = html.indexOf("Jordan Ndlovu");
+  assert.ok(taylorAt > 0 && taylorAt < jordanAt);
+  assert.match(html, /Auditory Processing|Auditory/);
+  assert.match(html, /Sensitive|Neutral|Seeking/);
+  assert.doesNotMatch(html, /A closer look/);
+  assert.doesNotMatch(html, /Best Saturday/);
 });
