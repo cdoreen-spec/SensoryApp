@@ -911,31 +911,23 @@ const Hospital = (() => {
     const sending = state.snapshotSendStatus === "sending";
     return `
       <section class="snapshot-tools" aria-labelledby="snapshot-tools-heading">
-        <div class="snapshot-tools__copy">
-          <p class="dashboard__eyebrow">In the room</p>
-          <h2 id="snapshot-tools-heading" class="dashboard__panel-title">Quick Snapshot</h2>
-          <p class="prefs-lead">Patients scan this code with their phone and complete the snapshot on their own device. Nothing is added to a patient record.</p>
-          <p class="snapshot-tools__link">${escapeHtml(url)}</p>
-          <div class="clinician__actions">
-            <button type="button" class="btn btn-primary" data-action="start-snapshot">Start on this tablet</button>
-            <button type="button" class="btn btn-secondary" data-action="copy-snapshot-link">Copy link</button>
-            <button type="button" class="btn btn-secondary" data-action="print-snapshot-qr">Print the code</button>
-          </div>
-          <form class="snapshot-tools__group" data-snapshot-group-form>
-            <label class="auth__field">
-              <span>Send the snapshot to a group</span>
-              <textarea name="addresses" rows="4" placeholder="one@example.com, another@example.com" required>${escapeHtml(state.snapshotAddresses || "")}</textarea>
-            </label>
-            <p class="prefs-hint">Separate addresses with a comma or a new line. Each person gets their own email. The addresses are not saved.</p>
-            ${state.snapshotSendError ? `<p class="error-banner" role="alert">${escapeHtml(state.snapshotSendError)}</p>` : ""}
-            ${state.snapshotSendNotice ? `<p class="auth__notice" role="status">${escapeHtml(state.snapshotSendNotice)}</p>` : ""}
-            <button type="submit" class="btn btn-secondary" ${sending ? "disabled" : ""}>${sending ? "Sending…" : "Send snapshot to the group"}</button>
-          </form>
-        </div>
+        <h2 id="snapshot-tools-heading" class="dashboard__panel-title">Quick Snapshot</h2>
         <div class="snapshot-qr" aria-label="QR code for the snapshot">
           ${largeQr(url) || "<p>The code will appear here.</p>"}
-          <p class="snapshot-qr__caption">Scan to start the snapshot</p>
         </div>
+        <div class="clinician__actions snapshot-tools__actions">
+          <button type="button" class="btn btn-secondary" data-action="print-snapshot-qr">Print the code</button>
+        </div>
+        <form class="snapshot-tools__group" data-snapshot-group-form>
+          <label class="auth__field">
+            <span>Send the code</span>
+            <textarea name="addresses" rows="3" placeholder="one@example.com, another@example.com" required>${escapeHtml(state.snapshotAddresses || "")}</textarea>
+          </label>
+          <p class="prefs-hint">Separate addresses with a comma or a new line. Each person gets their own email. The addresses are not saved.</p>
+          ${state.snapshotSendError ? `<p class="error-banner" role="alert">${escapeHtml(state.snapshotSendError)}</p>` : ""}
+          ${state.snapshotSendNotice ? `<p class="auth__notice" role="status">${escapeHtml(state.snapshotSendNotice)}</p>` : ""}
+          <button type="submit" class="btn btn-secondary" ${sending ? "disabled" : ""}>${sending ? "Sending…" : "Send the code"}</button>
+        </form>
       </section>
     `;
   }

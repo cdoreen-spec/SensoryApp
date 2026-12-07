@@ -23748,49 +23748,46 @@ body.is-auth.is-test-lab .app {
 }
 
 .snapshot-tools {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 1.5rem;
+  display: flex;
+  flex-direction: column;
   align-items: center;
+  gap: 0.85rem;
   margin: 0 0 1.25rem;
-  padding: 1.25rem 1.35rem;
+  padding: 1.35rem 1.35rem 1.5rem;
   background: var(--warm-white);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+  text-align: center;
 }
 
-.snapshot-tools__link {
-  margin: 0.4rem 0 0.8rem;
-  font-size: 0.95rem;
-  word-break: break-all;
-  color: var(--sage-dark);
+.snapshot-tools .dashboard__panel-title {
+  margin: 0;
+}
+
+.snapshot-tools__actions {
+  justify-content: center;
+  margin: 0;
 }
 
 .snapshot-tools__group {
-  margin-top: 1rem;
+  width: min(100%, 32rem);
+  margin: 0.35rem 0 0;
+  text-align: left;
 }
 
 .snapshot-qr {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.4rem;
+  justify-content: center;
 }
 
 .snapshot-qr__svg,
 .snapshot-qr svg {
-  width: min(420px, 86vw);
+  width: min(360px, 78vw);
   height: auto;
   background: #fff;
   border-radius: 16px;
   padding: 12px;
-}
-
-.snapshot-qr__caption {
-  margin: 0;
-  font-weight: 600;
-  color: var(--forest);
 }
 
 .snapshot-kiosk {
@@ -23802,15 +23799,6 @@ body.is-auth.is-test-lab .app {
   height: 100%;
   border: 0;
   background: var(--cream);
-}
-
-@media (max-width: 800px) {
-  .snapshot-tools {
-    grid-template-columns: 1fr;
-  }
-  .snapshot-qr {
-    order: -1;
-  }
 }
 
 .kiosk-saving {
