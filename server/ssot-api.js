@@ -916,10 +916,6 @@ function json(status, body, origin) {
   return { status, body };
 }
 
-function staffPasswordsOpen() {
-  return String(process.env.STAFF_PASSWORDS || "").trim().toLowerCase() !== "on";
-}
-
 function canReceivePasswordReset(user) {
   return Boolean(
     user &&
@@ -1303,21 +1299,14 @@ async function handleLogin(state, body, origin) {
     }
     candidates = [invited];
   }
-  const openStaff =
-    !inviteToken && staffPasswordsOpen()
-      ? candidates.filter(
-          (entry) =>
-            isStaff(entry) && entry.status !== STATUS.pending && entry.status !== STATUS.disabled
-        )
-      : [];
-  const authenticated = openStaff.length
-    ? openStaff
-    : candidates.filter((entry) => passwordMatches(password, entry.salt, entry.passwordHash));
+  const authenticated = candidates.filter((entry) =>
+    passwordMatches(password, entry.salt, entry.passwordHash)
+  );
   const user = pickLoginAccount(authenticated);
   if (!user) {
     return json(401, { ok: false, error: "Incorrect email or password." });
   }
-  if (!openStaff.length && password && !String(user.passwordHash || "").startsWith("scrypt:")) {
+  if (!String(user.passwordHash || "").startsWith("scrypt:")) {
     user.passwordHash = hashPassword(password, user.salt);
   }
   if (user.status === STATUS.pending) {

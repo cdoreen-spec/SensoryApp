@@ -6083,7 +6083,7 @@ function renderClinicianGate() {
         <p class="clinician__eyebrow">Clinician access</p>
         <h1 id="clinician-heading" class="clinician__title">Sign in to continue</h1>
         <p class="clinician__lead">
-          No password is needed for now. Open the practice with the account already filled in.
+          Enter your password. Your therapist account is already filled in. A PIN does not open the patient register.
         </p>
         ${renderAuthMessages()}
         ${renderTherapistPasswordForm()}
@@ -6118,7 +6118,7 @@ function renderClinicianShare() {
         <p class="clinician__eyebrow">Clinician tools</p>
         <h1 id="clinician-heading" class="clinician__title">Therapist sign-in needed</h1>
         <p class="clinician__lead">
-          No password is needed for now. Open the practice to add a patient.
+          Enter your password to create a patient account. Your therapist account is already filled in.
         </p>
         ${renderAuthMessages()}
         ${renderTherapistPasswordForm()}
@@ -6389,7 +6389,7 @@ function renderDashboardGate() {
         <p class="clinician__eyebrow">Therapist access</p>
         <h1 id="dashboard-gate-heading" class="clinician__title">Patient dashboard</h1>
         <p class="clinician__lead">
-          No password is needed for now. Open the practice to see screenings.
+          Enter your password to see screenings. Your therapist account is already filled in. The register is not opened with a PIN.
         </p>
         ${renderAuthMessages()}
         ${renderTherapistPasswordForm()}
@@ -6961,6 +6961,7 @@ function renderTherapistPasswordForm({
   backTab = "",
 } = {}) {
   const email = getClinicianEmail();
+  const password = state.authForm.role === "therapist" ? state.authForm.password : "";
   const tabAttr = backTab ? ` data-tab="${escapeHtml(backTab)}"` : "";
   return `
     <form class="auth__form" data-auth-form="therapist-login">
@@ -6968,14 +6969,24 @@ function renderTherapistPasswordForm({
         <span>Account</span>
         <input type="email" name="email" autocomplete="username" readonly tabindex="-1" value="${escapeHtml(email)}" />
       </label>
+      <label class="auth__field">
+        <span>Password</span>
+        <input type="password" name="password" autocomplete="current-password" required autofocus value="${escapeHtml(password)}" />
+      </label>
       <div class="auth__actions">
         <button type="submit" class="btn btn-primary" ${state.authBusy ? "disabled" : ""}>
-          ${state.authBusy ? "Opening…" : "Open the practice"}
+          ${state.authBusy ? "Signing in…" : "Sign in"}
         </button>
         <button type="button" class="btn btn-secondary" data-action="${escapeHtml(backAction)}"${tabAttr}>${escapeHtml(backLabel)}</button>
       </div>
     </form>
-    <p class="auth__hint">No password is needed for now. This opens the practice on this device for 2 hours. A patient’s questionnaire still uses the password sent to that person.</p>
+    <p class="auth__switch">
+      <button type="button" class="auth__text-btn" data-action="forgot-therapist-password">Email me a link to choose a new password</button>
+    </p>
+    <p class="auth__switch">
+      <button type="button" class="auth__text-btn" data-action="open-signin-link">Email me a sign-in link</button>
+    </p>
+    <p class="auth__hint">This browser keeps you signed in for 2 hours. Patient questionnaire sign-in is unchanged.</p>
   `;
 }
 
@@ -7206,7 +7217,7 @@ function renderLogin() {
     return renderAuthShell({
       eyebrow: "Therapist account",
       title: "Sign in",
-      lead: "Your account email is already filled in. No password is needed for now.",
+      lead: "Your account email is already filled in. Enter your password.",
       body: renderTherapistPasswordForm(),
     });
   }

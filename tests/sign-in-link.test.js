@@ -128,25 +128,6 @@ test("a reset link saves a new password that can sign in", async () => {
   assert.equal(used.status, 400);
 });
 
-test("the practice account opens with no password, and a patient still needs one", async () => {
-  const open = await handleRequest({
-    action: "login",
-    email: "soulfulsensoryot@gmail.com",
-    password: "",
-  });
-  assert.equal(open.status, 200);
-  assert.equal(open.body.ok, true);
-  assert.equal(open.body.user.role, "admin");
-
-  const patient = await handleRequest({
-    action: "login",
-    email: "patient@example.com",
-    password: "",
-  });
-  assert.equal(patient.status, 401);
-  assert.equal(patient.body.ok, false);
-});
-
 test.after(() => {
   fs.rmSync(storePath, { force: true });
 });
