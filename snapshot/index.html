@@ -225,6 +225,10 @@ h3{font-size:1.08rem}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+body.is-facility .site-header,
+body.is-facility .site-footer,
+body.is-facility .teaser .actions,
+body.is-facility .share-row{display:none!important}
 </style>
 </head>
 <body>
@@ -247,6 +251,7 @@ h3{font-size:1.08rem}
 
 <script>
 (function () {
+  if (/(?:^|[?&])facility=1(?:&|$)/.test(location.search)) document.body.classList.add("is-facility");
   "use strict";
   // Nothing in this page is stored or sent anywhere. Answers live only in memory and vanish on refresh.
   var ASSETS = "https://sensoryapp.streblainnovations.com/assets/";

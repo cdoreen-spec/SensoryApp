@@ -6346,6 +6346,7 @@ function renderDashboard() {
                   </div>
                 </section>`
             : `
+      ${typeof Hospital !== "undefined" ? Hospital.renderSnapshotTools() : ""}
       ${typeof Hospital !== "undefined" ? Hospital.renderCategoryTabs() : ""}
       ${typeof Hospital !== "undefined" ? Hospital.renderAccessPanel() : ""}
       ${typeof Hospital !== "undefined" ? Hospital.renderLinkPanel() : ""}
@@ -16537,6 +16538,8 @@ function render({ scrollToTop = false } = {}) {
   } else if (typeof Hospital !== "undefined" && Hospital.kioskResultsPending()) {
     html = Hospital.renderKioskSaving();
     if (!state.kioskFinishing) Hospital.finishKiosk();
+  } else if (state.view === "snapshot-kiosk") {
+    html = typeof Hospital !== "undefined" ? Hospital.renderSnapshotKiosk() : "";
   } else if (state.view === "paper-entry") {
     html = typeof Hospital !== "undefined" ? Hospital.renderPaperEntry() : renderDashboard();
   } else if (state.view === "dashboard") {
@@ -18863,6 +18866,13 @@ function bindEvents() {
       } is added. Start in session, email a link, or show the QR code.`;
       resetPatientForm();
       render({ scrollToTop: true });
+      return;
+    }
+
+    const snapshotGroupForm = e.target.closest("[data-snapshot-group-form]");
+    if (snapshotGroupForm && typeof Hospital !== "undefined") {
+      e.preventDefault();
+      await Hospital.submitSnapshotGroup(snapshotGroupForm);
       return;
     }
 

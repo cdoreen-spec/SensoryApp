@@ -15,6 +15,7 @@ const Hospital = (() => {
     "session.started": "Started in session",
     "session.finished": "In-session questionnaire finished",
     "session.exited": "Device handed back",
+    "snapshot.group": "Snapshot sent to a group",
     "paper.printed": "Paper questionnaire printed",
     "paper.entered": "Paper answers entered",
     "questionnaire.completed": "Questionnaire completed",
@@ -217,8 +218,10 @@ const Hospital = (() => {
   }
 
   async function endKiosk(finished) {
+    const snapshot = state.kioskMode === "snapshot";
     state.kiosk = false;
     state.kioskFinishing = false;
+    state.kioskMode = "";
     state.kioskCode = "";
     state.kioskPatientId = null;
     try {
@@ -226,7 +229,7 @@ const Hospital = (() => {
     } catch (_) {
       /* ignore */
     }
-    if (typeof SsotBackend !== "undefined" && SsotBackend.endInSession) {
+    if (!snapshot && typeof SsotBackend !== "undefined" && SsotBackend.endInSession) {
       try {
         await SsotBackend.endInSession(Boolean(finished));
       } catch (_) {
@@ -243,9 +246,11 @@ const Hospital = (() => {
     state.assignedRespondent = null;
     state.assignedLifeContext = null;
     state.authError = null;
-    state.authNotice = finished
-      ? "The questionnaire is saved and this device is locked. A therapist must sign in to continue."
-      : "This device is locked. Please hand it back. A therapist must sign in before anything else can be opened.";
+    state.authNotice = snapshot
+      ? "This device is locked. The snapshot was not added to any patient record. A therapist must sign in."
+      : finished
+        ? "The questionnaire is saved and this device is locked. A therapist must sign in to continue."
+        : "This device is locked. Please hand it back. A therapist must sign in before anything else can be opened.";
     if (typeof render === "function") render({ scrollToTop: true });
   }
 
@@ -286,6 +291,7 @@ const Hospital = (() => {
     }
     const sessionUser = Auth.getCurrentUser();
     state.kiosk = true;
+    state.kioskMode = "questionnaire";
     state.kioskFinishing = false;
     state.kioskPatientId = patientId;
     const identity = patientIdentity(sessionUser || patient);
@@ -310,6 +316,18 @@ const Hospital = (() => {
       saved = JSON.parse(sessionStorage.getItem(KIOSK_KEY) || "null");
     } catch (_) {
       saved = null;
+    }
+    if (saved?.mode === "snapshot") {
+      const user = actor();
+      if (!user || (user.role !== "admin" && user.role !== "therapist")) {
+        sessionStorage.removeItem(KIOSK_KEY);
+        return;
+      }
+      state.kiosk = true;
+      state.kioskMode = "snapshot";
+      state.kioskLabel = saved.label || "Quick Snapshot";
+      state.view = "snapshot-kiosk";
+      return;
     }
     if (!saved?.patientId) return;
     const user = actor();
@@ -833,7 +851,7 @@ const Hospital = (() => {
     return `
       <section aria-labelledby="activity-heading">
         <h2 id="activity-heading" class="settings__title">Activity</h2>
-        <p class="prefs-lead">Who created a patient, opened or downloaded a report, sent a link, or started a questionnaire.</p>
+        <p class="prefs-lead">Who created a patient, opened or downloaded a report, sent a link, or started a questionnaire or snapshot.</p>
         <div class="settings-table-wrap">
           <table class="settings-table">
             <thead><tr><th>When</th><th>Who</th><th>What</th><th>Client code</th><th>Note</th></tr></thead>
@@ -842,6 +860,114 @@ const Hospital = (() => {
         </div>
       </section>
     `;
+  }
+
+  function snapshotUrl() {
+    const base = typeof getClinicianBaseUrl === "function" ? getClinicianBaseUrl() : window.location.origin;
+    return `${String(base).replace(/\/$/, "")}/snapshot/`;
+  }
+
+  function largeQr(url) {
+    const svg = qrMarkup(url);
+    return svg.replace(/<svg\b/, '<svg class="snapshot-qr__svg"');
+  }
+
+  function renderSnapshotTools() {
+    const url = snapshotUrl();
+    const sending = state.snapshotSendStatus === "sending";
+    return `
+      <section class="snapshot-tools" aria-labelledby="snapshot-tools-heading">
+        <div class="snapshot-tools__copy">
+          <p class="dashboard__eyebrow">In the room</p>
+          <h2 id="snapshot-tools-heading" class="dashboard__panel-title">Quick Snapshot</h2>
+          <p class="prefs-lead">Patients scan this code with their phone and complete the snapshot on their own device. Nothing is added to a patient record.</p>
+          <p class="snapshot-tools__link">${escapeHtml(url)}</p>
+          <div class="clinician__actions">
+            <button type="button" class="btn btn-primary" data-action="start-snapshot">Start on this tablet</button>
+            <button type="button" class="btn btn-secondary" data-action="copy-snapshot-link">Copy link</button>
+            <button type="button" class="btn btn-secondary" data-action="print-snapshot-qr">Print the code</button>
+          </div>
+          <form class="snapshot-tools__group" data-snapshot-group-form>
+            <label class="auth__field">
+              <span>Send the snapshot to a group</span>
+              <textarea name="addresses" rows="4" placeholder="one@example.com, another@example.com" required>${escapeHtml(state.snapshotAddresses || "")}</textarea>
+            </label>
+            <p class="prefs-hint">Separate addresses with a comma or a new line. Each person gets their own email. The addresses are not saved.</p>
+            ${state.snapshotSendError ? `<p class="error-banner" role="alert">${escapeHtml(state.snapshotSendError)}</p>` : ""}
+            ${state.snapshotSendNotice ? `<p class="auth__notice" role="status">${escapeHtml(state.snapshotSendNotice)}</p>` : ""}
+            <button type="submit" class="btn btn-secondary" ${sending ? "disabled" : ""}>${sending ? "Sending…" : "Send snapshot to the group"}</button>
+          </form>
+        </div>
+        <div class="snapshot-qr" aria-label="QR code for the snapshot">
+          ${largeQr(url) || "<p>The code will appear here.</p>"}
+          <p class="snapshot-qr__caption">Scan to start the snapshot</p>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderSnapshotKiosk() {
+    return `
+      <div class="snapshot-kiosk">
+        <iframe class="snapshot-kiosk__frame" title="Sensory Snapshot" src="snapshot/?facility=1"></iframe>
+      </div>
+    `;
+  }
+
+  function beginSnapshotKiosk() {
+    state.kiosk = true;
+    state.kioskMode = "snapshot";
+    state.kioskFinishing = false;
+    state.kioskPatientId = null;
+    state.kioskCode = "";
+    state.kioskLabel = "Quick Snapshot";
+    state.view = "snapshot-kiosk";
+    state.showIntroModal = false;
+    try {
+      sessionStorage.setItem(KIOSK_KEY, JSON.stringify({ mode: "snapshot", label: "Quick Snapshot" }));
+    } catch (_) {
+      /* ignore */
+    }
+    render({ scrollToTop: true });
+  }
+
+  function printSnapshotCard() {
+    const url = snapshotUrl();
+    printHtmlDocument(
+      "Snapshot",
+      `<h1>Soulful Sensory OT</h1>
+       <p>Scan this code with your phone to take a short snapshot. It takes about two minutes, and nothing is stored.</p>
+       <div class="qr">${qrMarkup(url)}</div>
+       <p>${escapeHtml(url)}</p>`
+    );
+  }
+
+  async function submitSnapshotGroup(form) {
+    const addresses = String(new FormData(form).get("addresses") || "");
+    state.snapshotAddresses = addresses;
+    state.snapshotSendStatus = "sending";
+    state.snapshotSendError = null;
+    state.snapshotSendNotice = null;
+    render();
+    try {
+      if (typeof SsotBackend === "undefined" || !SsotBackend.isEnabled() || !SsotBackend.practiceAction) {
+        throw new Error("Email is sent by the practice server. Start it with npm start.");
+      }
+      const result = await SsotBackend.practiceAction("sendSnapshotGroup", { addresses });
+      const sent = Number(result?.sent || 0);
+      const total = Number(result?.total || 0);
+      if (!sent) throw new Error(result?.error || "The emails could not be sent.");
+      state.snapshotAddresses = "";
+      state.snapshotSendNotice =
+        sent === total
+          ? `Snapshot sent to ${sent} ${sent === 1 ? "person" : "people"}. The addresses were not saved.`
+          : `Snapshot sent to ${sent} of ${total} people. The addresses were not saved.`;
+      state.snapshotSendError = result?.error || null;
+    } catch (err) {
+      state.snapshotSendError = err?.message || "The emails could not be sent.";
+    }
+    state.snapshotSendStatus = null;
+    render();
   }
 
   function wantsAction(action) {
@@ -862,6 +988,9 @@ const Hospital = (() => {
       "activate-therapist",
       "remove-therapist",
       "end-kiosk",
+      "start-snapshot",
+      "copy-snapshot-link",
+      "print-snapshot-qr",
     ].includes(action);
   }
 
@@ -884,6 +1013,26 @@ const Hospital = (() => {
     }
     if (action === "end-kiosk") {
       await endKiosk(false);
+      return;
+    }
+    if (action === "start-snapshot") {
+      beginSnapshotKiosk();
+      return;
+    }
+    if (action === "copy-snapshot-link") {
+      const url = snapshotUrl();
+      try {
+        await navigator.clipboard.writeText(url);
+      } catch (_) {
+        /* the link stays on screen */
+      }
+      state.snapshotSendNotice = "Snapshot link copied.";
+      state.snapshotSendError = null;
+      render();
+      return;
+    }
+    if (action === "print-snapshot-qr") {
+      printSnapshotCard();
       return;
     }
     if (action === "copy-qr-link") {
@@ -1072,6 +1221,9 @@ const Hospital = (() => {
     renderPaperEntry,
     renderTherapistTools,
     renderActivity,
+    renderSnapshotTools,
+    renderSnapshotKiosk,
+    submitSnapshotGroup,
     rowActions,
     wantsAction,
     handleAction,

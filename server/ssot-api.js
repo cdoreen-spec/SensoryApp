@@ -1893,6 +1893,89 @@ async function handleEndInSession(state, body) {
   return json(200, { ok: true });
 }
 
+function parseAddressList(value) {
+  const seen = new Set();
+  const out = [];
+  String(value || "")
+    .split(/[\s,;]+/)
+    .forEach((part) => {
+      const email = normalizeEmail(part);
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || seen.has(email)) return;
+      seen.add(email);
+      out.push(email);
+    });
+  return out;
+}
+
+function snapshotPublicUrl(origin) {
+  const base = appBaseUrl(origin);
+  return base ? `${base}/snapshot/` : "/snapshot/";
+}
+
+async function handleSendSnapshotGroup(state, body, origin) {
+  const { actor, error } = requireStaff(state, body.sessionToken);
+  if (error) return error;
+  const addresses = parseAddressList(body.addresses);
+  if (!addresses.length) {
+    return json(400, { ok: false, error: "Enter at least one email address, separated by a comma or a new line." });
+  }
+  if (addresses.length > 40) {
+    return json(400, { ok: false, error: "Send to 40 people or fewer at a time." });
+  }
+  const inviteUrl = snapshotPublicUrl(body.origin || origin);
+  const message = [
+    "Hello,",
+    "",
+    "Your occupational therapist at Soulful Sensory OT has invited you to take a short snapshot. It takes about two minutes, and nothing you enter is stored.",
+    "",
+    inviteUrl,
+    "",
+    "Kind regards,",
+    "Soulful Sensory OT",
+  ].join("\n");
+  let sent = 0;
+  let failed = 0;
+  let mailError = "";
+  for (const to of addresses) {
+    try {
+      await sendGmail({
+        to,
+        subject: "A short snapshot from Soulful Sensory OT",
+        message,
+        kind: "snapshot-invite",
+        inviteUrl,
+        name: "",
+      });
+      sent += 1;
+    } catch (err) {
+      failed += 1;
+      if (!mailError) mailError = err?.message || "The email could not be sent.";
+    }
+  }
+  if (sent > 0) {
+    appendActivity(state, {
+      actorUserId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: "snapshot.group",
+      detail:
+        failed > 0
+          ? `Snapshot link sent to ${sent} of ${addresses.length} people`
+          : `Snapshot link sent to ${sent} ${sent === 1 ? "person" : "people"}`,
+    });
+    await saveState(state);
+  }
+  return json(sent > 0 || !mailError ? 200 : 400, {
+    ok: sent > 0 || !mailError,
+    sent,
+    failed,
+    total: addresses.length,
+    inviteUrl,
+    error: sent === addresses.length ? "" : mailError,
+    ...(actor.role === ROLES.admin ? { activityLog: (state.activityLog || []).slice(-500) } : {}),
+  });
+}
+
 async function handleRecordActivity(state, body) {
   const { actor, error } = requireStaff(state, body.sessionToken);
   if (error) return error;
@@ -1972,6 +2055,7 @@ async function handleRequestUnlocked(body, { origin, allowSignInPreview } = {}) 
     if (action === "setPatientAccess") return finish(await handleSetPatientAccess(state, body));
     if (action === "prepareQuestionnaireLink") return finish(await handlePrepareLink(state, body, origin));
     if (action === "sendQuestionnaireLink") return finish(await handleSendQuestionnaireLink(state, body, origin));
+    if (action === "sendSnapshotGroup") return finish(await handleSendSnapshotGroup(state, body, origin));
     if (action === "startInSession") return finish(await handleStartInSession(state, body));
     if (action === "endInSession") return finish(await handleEndInSession(state, body));
     if (action === "recordActivity") return finish(await handleRecordActivity(state, body));

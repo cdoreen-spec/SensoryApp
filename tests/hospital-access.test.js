@@ -297,6 +297,28 @@ test("links expire after completion and therapists can be reset", async () => {
   assert.equal(blocked.status, 403);
 });
 
+test("a group snapshot send does not store the addresses", async () => {
+  const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  const sent = await handleRequest({
+    action: "sendSnapshotGroup",
+    sessionToken: admin.token,
+    addresses: "one@example.com, two@example.com\nthree@example.com, two@example.com",
+    origin: "http://127.0.0.1:8787",
+  });
+  assert.equal(sent.body.total, 3);
+  assert.equal(sent.body.sent, 0);
+  const raw = fs.readFileSync(storePath, "utf8");
+  assert.equal(raw.includes("one@example.com"), false);
+  assert.equal(raw.includes("two@example.com"), false);
+  assert.equal(raw.includes("three@example.com"), false);
+  const empty = await handleRequest({
+    action: "sendSnapshotGroup",
+    sessionToken: admin.token,
+    addresses: "not-an-email",
+  });
+  assert.equal(empty.status, 400);
+});
+
 test.after(() => {
   fs.rmSync(storePath, { force: true });
 });
