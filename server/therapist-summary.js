@@ -526,7 +526,7 @@ function renderTherapistSummaryHtml(pages) {
     .legend .swatch:first-child { margin-left: 0; }
     .senses, .groups { display: grid; gap: 6px 8px; }
     .senses { grid-template-columns: 1fr 1fr; }
-    .groups { grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+    .groups { grid-template-columns: 1fr 1fr; gap: 22px 26px; }
     .sense, .group { break-inside: avoid; }
     .sense {
       padding: 5px 8px 6px;
