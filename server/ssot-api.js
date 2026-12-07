@@ -99,6 +99,7 @@ function emptyState() {
     payments: { version: 1, currency: "ZAR", items: [] },
     settings: {},
     sessions: {},
+    activityLog: [],
   };
 }
 
@@ -109,8 +110,9 @@ function publicUser(user) {
     name: user.name,
     firstName: user.firstName || "",
     surname: user.surname || "",
-    email: user.email,
-    alternateEmail: user.alternateEmail || "",
+    email: user.role === ROLES.patient && user.emailKept === false ? "" : user.email || "",
+    alternateEmail:
+      user.role === ROLES.patient && user.emailKept === false ? "" : user.alternateEmail || "",
     emailLabel: user.emailLabel || "",
     alternateEmailLabel: user.alternateEmailLabel || "",
     role: user.role,
@@ -124,13 +126,121 @@ function publicUser(user) {
     expiresAt: user.expiresAt || null,
     inviteToken: user.inviteToken || "",
     createdByUserId: user.createdByUserId || null,
+    createdByName: user.createdByName || "",
+    createdByEmail: user.createdByEmail || "",
     assessmentId: user.assessmentId || null,
     reportVisibility: user.reportVisibility || "",
     screeningCompletedAt: user.screeningCompletedAt || null,
+    clientCode: user.clientCode || "",
+    category: user.role === ROLES.patient ? patientCategory(user) : "",
+    grantedTherapistIds: Array.isArray(user.grantedTherapistIds) ? user.grantedTherapistIds.slice() : [],
+    emailKept: user.emailKept === true,
+    ageGroup: user.ageGroup || "",
+    linkConsumedAt: user.linkConsumedAt || null,
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt || null,
     updatedAt: user.updatedAt || null,
   };
+}
+
+function adminEmail() {
+  return normalizeEmail(process.env.ADMIN_EMAIL || "soulfulsensoryot@gmail.com");
+}
+
+function linkExpiryDays(state) {
+  const fromEnv = Number(process.env.LINK_EXPIRY_DAYS);
+  if (Number.isFinite(fromEnv) && fromEnv >= 1 && fromEnv <= 365) return Math.round(fromEnv);
+  const fromSettings = Number(state?.settings?.linkExpiryDays);
+  if (Number.isFinite(fromSettings) && fromSettings >= 1 && fromSettings <= 365) {
+    return Math.round(fromSettings);
+  }
+  return 7;
+}
+
+function patientCategory(user) {
+  if (!user || user.role !== ROLES.patient) return "";
+  return user.category === "hospital" ? "hospital" : "private";
+}
+
+function canAccessPatient(actor, patient) {
+  if (!actor || !patient || patient.role !== ROLES.patient) return false;
+  if (actor.status !== STATUS.active) return false;
+  if (actor.role === ROLES.admin) return true;
+  if (actor.role !== ROLES.therapist) return false;
+  if (patientCategory(patient) !== "hospital") return false;
+  if (patient.createdByUserId && patient.createdByUserId === actor.id) return true;
+  const grants = Array.isArray(patient.grantedTherapistIds) ? patient.grantedTherapistIds : [];
+  return grants.includes(actor.id);
+}
+
+function enforceSingleAdmin(user) {
+  if (!user || user.role !== ROLES.admin) return user;
+  if (normalizeEmail(user.email) !== adminEmail()) user.role = ROLES.therapist;
+  return user;
+}
+
+function appendActivity(state, entry) {
+  if (!Array.isArray(state.activityLog)) state.activityLog = [];
+  state.activityLog.push({
+    id: createId("log"),
+    at: new Date().toISOString(),
+    actorUserId: entry.actorUserId || "",
+    actorName: String(entry.actorName || "").slice(0, 120),
+    actorRole: entry.actorRole || "",
+    action: String(entry.action || "").slice(0, 60),
+    patientUserId: entry.patientUserId || "",
+    clientCode: String(entry.clientCode || "").slice(0, 40),
+    detail: String(entry.detail || "").slice(0, 240),
+  });
+  if (state.activityLog.length > 2000) {
+    state.activityLog.splice(0, state.activityLog.length - 2000);
+  }
+}
+
+function migratePractice(state) {
+  if (!Array.isArray(state.activityLog)) state.activityLog = [];
+  let changed = false;
+  const primary = adminEmail();
+  for (const user of state.users || []) {
+    if (!user) continue;
+    if (user.role === ROLES.admin && normalizeEmail(user.email) !== primary) {
+      user.role = ROLES.therapist;
+      if (!user.status) user.status = STATUS.active;
+      user.updatedAt = new Date().toISOString();
+      changed = true;
+    }
+    if (user.role !== ROLES.patient) continue;
+    if (user.category !== "private" && user.category !== "hospital") {
+      user.category = "private";
+      changed = true;
+    }
+    if (!Array.isArray(user.grantedTherapistIds)) {
+      user.grantedTherapistIds = [];
+      changed = true;
+    }
+    if (typeof user.emailKept !== "boolean") {
+      user.emailKept = Boolean(normalizeEmail(user.email));
+      changed = true;
+    }
+    if (user.category !== "hospital" && user.clientCode) {
+      user.clientCode = "";
+      changed = true;
+    }
+    if ((user.screeningCompletedAt || user.linkConsumedAt) && user.inviteToken) {
+      user.linkConsumedAt = user.linkConsumedAt || user.screeningCompletedAt || new Date().toISOString();
+      user.inviteToken = "";
+      changed = true;
+    }
+  }
+  if (state.settings.allowTherapistSignup !== false) {
+    state.settings.allowTherapistSignup = false;
+    changed = true;
+  }
+  if (!state.settings.linkExpiryDays) {
+    state.settings.linkExpiryDays = linkExpiryDays(state);
+    changed = true;
+  }
+  return changed;
 }
 
 function isStaff(user) {
@@ -191,7 +301,7 @@ function seedAdmin(state) {
   const password = sharedAccountPassword();
   const name = String(process.env.ADMIN_NAME || "Cayley Alberts");
   const existing = (state.users || []).find(
-    (user) => user.role === ROLES.admin || (user.email === email && user.role !== ROLES.patient)
+    (user) => normalizeEmail(user.email) === email && user.role !== ROLES.patient
   );
   let changed = false;
   if (!existing) {
@@ -207,14 +317,19 @@ function seedAdmin(state) {
       notes: "Primary practice administrator",
       salt,
       passwordHash: hashPassword(password, salt),
+      passwordCustomized: true,
       createdAt: new Date().toISOString(),
       lastLoginAt: null,
       updatedAt: null,
     });
     return true;
   }
-  existing.role = ROLES.admin;
-  existing.status = STATUS.active;
+  if (existing.role !== ROLES.admin || existing.status !== STATUS.active) {
+    existing.role = ROLES.admin;
+    existing.status = STATUS.active;
+    existing.updatedAt = new Date().toISOString();
+    changed = true;
+  }
   return changed;
 }
 
@@ -241,6 +356,7 @@ function normalizeState(raw) {
   }
   state.settings = raw.settings && typeof raw.settings === "object" ? raw.settings : {};
   state.sessions = raw.sessions && typeof raw.sessions === "object" ? raw.sessions : {};
+  state.activityLog = Array.isArray(raw.activityLog) ? raw.activityLog : [];
   return state;
 }
 
@@ -265,8 +381,9 @@ async function loadState() {
   }
   const before = state.users.length;
   const passwordsChanged = seedAdmin(state);
+  const migrated = migratePractice(state);
   pruneSessions(state);
-  if (passwordsChanged || state.users.length !== before) await saveState(state);
+  if (passwordsChanged || migrated || state.users.length !== before) await saveState(state);
   return state;
 }
 
@@ -311,9 +428,25 @@ function stampCompletedScreenings(state) {
     if (!isCompleteAssessment(item) || !item.patientUserId) continue;
     if (item.respondent === "couple" && !coupleSessionBothComplete(state, item.coupleId)) continue;
     const user = (state.users || []).find((entry) => entry.id === item.patientUserId);
-    if (!user || user.screeningCompletedAt) continue;
-    user.screeningCompletedAt = item.completedAt || now;
-    user.updatedAt = now;
+    if (!user) continue;
+    const alreadyLogged = Boolean(user.completionLoggedAt);
+    if (!user.screeningCompletedAt) {
+      user.screeningCompletedAt = item.completedAt || now;
+      user.linkConsumedAt = user.linkConsumedAt || user.screeningCompletedAt;
+      user.inviteToken = "";
+      user.updatedAt = now;
+    }
+    if (alreadyLogged) continue;
+    user.completionLoggedAt = user.screeningCompletedAt || now;
+    appendActivity(state, {
+      actorUserId: item.completedByUserId || user.createdByUserId || "",
+      actorName: "Questionnaire",
+      actorRole: "",
+      action: "questionnaire.completed",
+      patientUserId: user.id,
+      clientCode: user.clientCode || "",
+      detail: "Questionnaire completed",
+    });
   }
 }
 
@@ -325,6 +458,44 @@ function isPatientUser(user) {
  * Patient questionnaires may share an email. Each invite stays its own account.
  * Therapist and admin emails stay unique so practice sign-in is not overwritten.
  */
+function mergeUserFields(current, incoming, id) {
+  const merged = { ...current, ...incoming, id };
+  const secrets = [
+    "passwordHash",
+    "salt",
+    "resetTokenHash",
+    "resetTokenExpiresAt",
+    "signInTokenHash",
+    "signInTokenExpiresAt",
+  ];
+  for (const key of secrets) {
+    if (!incoming[key] && current[key]) merged[key] = current[key];
+  }
+  if (isPatientUser(current) || isPatientUser(incoming)) {
+    if (!incoming.category && current.category) merged.category = current.category;
+    if (!Array.isArray(incoming.grantedTherapistIds) && Array.isArray(current.grantedTherapistIds)) {
+      merged.grantedTherapistIds = current.grantedTherapistIds;
+    }
+    if (current.createdByUserId) merged.createdByUserId = current.createdByUserId;
+    if (incoming.emailKept === false) {
+      merged.email = "";
+      merged.alternateEmail = "";
+      merged.emailKept = false;
+    } else if (incoming.emailKept !== true && current.emailKept === true) {
+      merged.email = current.email;
+      merged.emailKept = true;
+    }
+    if (current.screeningCompletedAt || current.linkConsumedAt) {
+      merged.screeningCompletedAt = current.screeningCompletedAt || merged.screeningCompletedAt;
+      merged.linkConsumedAt = current.linkConsumedAt || current.screeningCompletedAt || merged.linkConsumedAt;
+      merged.inviteToken = "";
+    }
+    if (patientCategory(merged) !== "hospital") merged.clientCode = "";
+  }
+  enforceSingleAdmin(merged);
+  return merged;
+}
+
 function mergeUsers(serverUsers, localUsers) {
   const map = new Map();
   const staffByEmail = new Map();
@@ -341,7 +512,7 @@ function mergeUsers(serverUsers, localUsers) {
     if (existingId) {
       const current = map.get(existingId);
       if (newer(user, current)) {
-        const merged = { ...current, ...user, id: existingId };
+        const merged = mergeUserFields(current, user, existingId);
         if (isPatientUser(merged) && !isPatientUser(current)) continue;
         map.set(existingId, merged);
         if (!isPatientUser(merged) && merged.email) {
@@ -350,8 +521,18 @@ function mergeUsers(serverUsers, localUsers) {
       }
       continue;
     }
-    map.set(user.id, user);
-    if (!isPatientUser(user) && email) staffByEmail.set(email, user.id);
+    let stored = user;
+    if (isPatientUser(user)) {
+      stored = { ...user };
+      if (stored.category !== "hospital" && stored.category !== "private") stored.category = "private";
+      if (stored.category !== "hospital") stored.clientCode = "";
+      if (!Array.isArray(stored.grantedTherapistIds)) stored.grantedTherapistIds = [];
+      if (stored.emailKept === false) stored.email = "";
+    } else {
+      enforceSingleAdmin(stored);
+    }
+    map.set(stored.id, stored);
+    if (!isPatientUser(stored) && stored.email) staffByEmail.set(normalizeEmail(stored.email), stored.id);
   }
   return [...map.values()];
 }
@@ -424,15 +605,58 @@ function mergeSnapshot(state, snapshot) {
   return state;
 }
 
-function staffSnapshot(state) {
+function staffSettings(state, actor) {
+  if (actor?.role === ROLES.admin) return state.settings || {};
+  const settings = state.settings || {};
   return {
-    users: state.users,
-    assessments: state.assessments,
-    coupleSessions: state.coupleSessions,
-    payments: state.payments,
-    settings: state.settings,
+    practiceName: settings.practiceName || "",
+    practiceAddress: settings.practiceAddress || "",
+    clinicianEmail: settings.clinicianEmail || clinicianEmail(),
+    showPainPathway: settings.showPainPathway === true,
+    allowPatientSignup: false,
+    allowTherapistSignup: false,
+    requireTherapistApproval: true,
+    linkExpiryDays: linkExpiryDays(state),
+  };
+}
+
+function scopedSnapshot(state, actor) {
+  const isAdmin = actor?.role === ROLES.admin && actor.status === STATUS.active;
+  const users = (state.users || []).filter((user) => {
+    if (!user) return false;
+    if (isAdmin) return true;
+    if (actor?.role === ROLES.therapist) {
+      if (user.id === actor.id) return true;
+      return user.role === ROLES.patient && canAccessPatient(actor, user);
+    }
+    return false;
+  });
+  const patientIds = new Set(users.filter((user) => user.role === ROLES.patient).map((user) => user.id));
+  const items = (state.assessments?.items || []).filter((item) => {
+    if (isAdmin) return true;
+    return Boolean(item?.patientUserId && patientIds.has(item.patientUserId));
+  });
+  const sessions = {};
+  for (const [id, session] of Object.entries(state.coupleSessions?.sessions || {})) {
+    if (isAdmin || patientIds.has(session?.patientUserId) || items.some((item) => item?.coupleId === id)) {
+      sessions[id] = session;
+    }
+  }
+  const snapshot = {
+    users: users.map((user) => publicUser(user)),
+    assessments: { version: 1, items },
+    coupleSessions: { version: 1, sessions },
+    payments: isAdmin ? state.payments : { version: 1, currency: state.payments?.currency || "ZAR", items: [] },
+    settings: staffSettings(state, actor),
     replace: true,
   };
+  if (isAdmin) snapshot.activityLog = (state.activityLog || []).slice(-500);
+  return snapshot;
+}
+
+function staffSnapshot(state, actor) {
+  if (actor && actor.role) return scopedSnapshot(state, actor);
+  return scopedSnapshot(state, { role: ROLES.admin, status: STATUS.active });
 }
 
 function withCreatorName(state, user) {
@@ -485,7 +709,7 @@ function patientSnapshot(state, user) {
     }
   }
   return {
-    users: [withCreatorName(state, user)],
+    users: [publicUser(withCreatorName(state, user))],
     assessments: { version: 1, items },
     coupleSessions: { version: 1, sessions },
     payments: { version: 1, currency: state.payments.currency, items: [] },
@@ -509,26 +733,36 @@ function getSessionUser(state, token) {
   return user;
 }
 
-function issueSession(state, user) {
+function issueSession(state, user, ttl) {
+  const duration =
+    Number.isFinite(ttl) && ttl > 0
+      ? ttl
+      : user.role === ROLES.admin || user.role === ROLES.therapist
+        ? STAFF_SESSION_TTL_MS
+        : SESSION_TTL_MS;
   pruneSessions(state);
   const token = createSessionToken();
   state.sessions[token] = {
     userId: user.id,
     role: user.role,
     createdAt: new Date().toISOString(),
-    expiresAt: new Date(
-      Date.now() +
-        (user.role === ROLES.admin || user.role === ROLES.therapist
-          ? STAFF_SESSION_TTL_MS
-          : SESSION_TTL_MS)
-    ).toISOString(),
+    expiresAt: new Date(Date.now() + duration).toISOString(),
   };
   return token;
 }
 
 function gmailConfigured() {
+  if (process.env.SMTP_HOST) return true;
   return Boolean(
     (process.env.GMAIL_USER || clinicianEmail()) && process.env.GMAIL_APP_PASSWORD
+  );
+}
+
+function mailFromAddress() {
+  return (
+    process.env.SMTP_FROM ||
+    process.env.GMAIL_USER ||
+    clinicianEmail()
   );
 }
 
@@ -553,20 +787,29 @@ async function sendGmail({
 }) {
   if (!gmailConfigured()) {
     const err = new Error(
-      "Gmail is not connected yet. Add GMAIL_USER and GMAIL_APP_PASSWORD in the hosting environment (or .env for local testing)."
+      "Email is not connected yet. Add GMAIL_USER and GMAIL_APP_PASSWORD, or SMTP_HOST, SMTP_PORT, SMTP_USER and SMTP_PASSWORD, in the server environment (or .env for local testing)."
     );
     err.code = "gmail-not-configured";
     throw err;
   }
   const nodemailer = require("nodemailer");
-  const fromUser = process.env.GMAIL_USER || clinicianEmail();
-  const transporter = nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-      user: fromUser,
-      pass: String(process.env.GMAIL_APP_PASSWORD).replace(/\s+/g, ""),
-    },
-  });
+  const fromUser = mailFromAddress();
+  const transporter = process.env.SMTP_HOST
+    ? nodemailer.createTransport({
+        host: process.env.SMTP_HOST,
+        port: Number(process.env.SMTP_PORT || 587),
+        secure: process.env.SMTP_SECURE === "true" || Number(process.env.SMTP_PORT || 587) === 465,
+        auth: process.env.SMTP_USER
+          ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD || "" }
+          : undefined,
+      })
+    : nodemailer.createTransport({
+        service: "gmail",
+        auth: {
+          user: process.env.GMAIL_USER || clinicianEmail(),
+          pass: String(process.env.GMAIL_APP_PASSWORD).replace(/\s+/g, ""),
+        },
+      });
   let summaryFile = null;
   let coupleScoreFile = null;
   if ((kind || "") === "report") {
@@ -873,6 +1116,154 @@ async function emailNewlyCompleted(beforeItems, items, origin, state) {
   }
 }
 
+function logNewPatients(state, beforeIds, actor) {
+  for (const user of state.users || []) {
+    if (!user || user.role !== ROLES.patient || beforeIds.has(user.id)) continue;
+    appendActivity(state, {
+      actorUserId: actor?.id || user.createdByUserId || "",
+      actorName: actor?.name || "",
+      actorRole: actor?.role || "",
+      action: "patient.created",
+      patientUserId: user.id,
+      clientCode: user.clientCode || "",
+      detail: patientCategory(user) === "hospital" ? "Hospital patient created" : "Private patient created",
+    });
+  }
+}
+
+function sanitizeNewHospitalPatient(actor, incoming) {
+  const clientCode = String(incoming?.clientCode || "").trim();
+  const questionnaireType = String(incoming?.questionnaireType || "").trim();
+  if (!clientCode || !questionnaireType) return null;
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{1,31}$/.test(clientCode)) return null;
+  const keepEmail = incoming.emailKept === true;
+  return {
+    id: incoming.id,
+    name: clientCode,
+    firstName: "",
+    surname: "",
+    email: keepEmail ? normalizeEmail(incoming.email) : "",
+    emailKept: keepEmail,
+    role: ROLES.patient,
+    status: STATUS.active,
+    phone: "",
+    age: String(incoming.age || "").trim(),
+    ageGroup: String(incoming.ageGroup || questionnaireType).trim(),
+    notes: "",
+    clientCode,
+    category: "hospital",
+    grantedTherapistIds: [],
+    questionnaireType,
+    lifeContext: String(incoming.lifeContext || "").trim(),
+    reasonForReferral: "",
+    expiresAt: incoming.expiresAt || null,
+    inviteToken: String(incoming.inviteToken || "").trim(),
+    createdByUserId: actor.id,
+    assessmentId: incoming.assessmentId || null,
+    reportVisibility: String(incoming.reportVisibility || "").trim(),
+    screeningCompletedAt: incoming.screeningCompletedAt || null,
+    salt: incoming.salt || createSalt(),
+    passwordHash: incoming.passwordHash || hashPassword(crypto.randomBytes(18).toString("hex"), incoming.salt || "patient"),
+    passwordCustomized: true,
+    createdAt: incoming.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function applyTherapistPatientUpdate(existing, incoming) {
+  if (typeof incoming.clientCode === "string" && incoming.clientCode.trim()) {
+    existing.clientCode = incoming.clientCode.trim();
+    existing.name = existing.clientCode;
+  }
+  if (typeof incoming.questionnaireType === "string" && incoming.questionnaireType.trim()) {
+    existing.questionnaireType = incoming.questionnaireType.trim();
+  }
+  if (typeof incoming.lifeContext === "string") existing.lifeContext = incoming.lifeContext.trim();
+  if (typeof incoming.age === "string" || typeof incoming.age === "number") existing.age = String(incoming.age).trim();
+  if (typeof incoming.ageGroup === "string") existing.ageGroup = incoming.ageGroup.trim();
+  if (typeof incoming.assessmentId === "string") existing.assessmentId = incoming.assessmentId;
+  if (typeof incoming.reportVisibility === "string") existing.reportVisibility = incoming.reportVisibility.trim();
+  if (incoming.screeningCompletedAt && !existing.screeningCompletedAt) {
+    existing.screeningCompletedAt = incoming.screeningCompletedAt;
+    existing.linkConsumedAt = existing.linkConsumedAt || existing.screeningCompletedAt;
+    existing.inviteToken = "";
+  }
+  if (incoming.emailKept === true && incoming.email) {
+    existing.email = normalizeEmail(incoming.email);
+    existing.emailKept = true;
+  }
+  if (incoming.emailKept === false) {
+    existing.email = "";
+    existing.emailKept = false;
+  }
+  existing.category = "hospital";
+  existing.role = ROLES.patient;
+  existing.updatedAt = new Date().toISOString();
+}
+
+function applyTherapistPush(state, actor, body) {
+  const incomingUsers = Array.isArray(body?.users) ? body.users : [];
+  const acceptedNewIds = new Set();
+  for (const incoming of incomingUsers) {
+    if (!incoming?.id) continue;
+    const existing = (state.users || []).find((entry) => entry.id === incoming.id);
+    if (!existing) {
+      if (incoming.role && incoming.role !== ROLES.patient) continue;
+      const created = sanitizeNewHospitalPatient(actor, incoming);
+      if (!created) continue;
+      if (!created.passwordHash.startsWith("scrypt:") && !created.passwordHash.startsWith("pbkdf2:")) {
+        created.salt = createSalt();
+        created.passwordHash = hashPassword(crypto.randomBytes(18).toString("hex"), created.salt);
+      }
+      state.users.push(created);
+      acceptedNewIds.add(created.id);
+      continue;
+    }
+    if (existing.id === actor.id && existing.role === ROLES.therapist) {
+      if (typeof incoming.name === "string" && incoming.name.trim()) existing.name = incoming.name.trim();
+      if (typeof incoming.phone === "string") existing.phone = incoming.phone.trim();
+      existing.updatedAt = new Date().toISOString();
+      continue;
+    }
+    if (existing.role !== ROLES.patient || !canAccessPatient(actor, existing)) continue;
+    applyTherapistPatientUpdate(existing, incoming);
+  }
+  const incomingAssessments = Array.isArray(body?.assessments) ? body.assessments : body?.assessments?.items;
+  if (Array.isArray(incomingAssessments)) {
+    const allowed = incomingAssessments.filter((item) => {
+      if (!item?.patientUserId) return false;
+      if (acceptedNewIds.has(item.patientUserId)) return true;
+      const patient = state.users.find((entry) => entry.id === item.patientUserId);
+      return Boolean(patient && canAccessPatient(actor, patient));
+    });
+    state.assessments.items = mergeById(state.assessments.items, allowed);
+  }
+  const incomingSessions =
+    body?.coupleSessions?.sessions ||
+    (body?.coupleSessions && !body.coupleSessions.version ? body.coupleSessions : null);
+  if (incomingSessions && typeof incomingSessions === "object") {
+    const allowedSessions = {};
+    for (const [id, session] of Object.entries(incomingSessions)) {
+      const owns = acceptedNewIds.has(session?.patientUserId) ||
+        state.users.some((entry) => entry.id === session?.patientUserId && canAccessPatient(actor, entry)) ||
+        (state.assessments.items || []).some((item) => item?.coupleId === id && canAccessPatient(actor, state.users.find((entry) => entry.id === item.patientUserId)));
+      if (owns) allowedSessions[id] = session;
+    }
+    state.coupleSessions.sessions = mergeCoupleSessions(state.coupleSessions.sessions, allowedSessions);
+  }
+}
+
+function applyStaffPush(state, actor, body) {
+  const beforeIds = new Set((state.users || []).map((user) => user.id));
+  if (actor.role === ROLES.admin) {
+    mergeSnapshot(state, body);
+    for (const entry of state.users || []) enforceSingleAdmin(entry);
+  } else if (actor.role === ROLES.therapist) {
+    applyTherapistPush(state, actor, body);
+  }
+  logNewPatients(state, beforeIds, actor);
+}
+
 async function handleLogin(state, body, origin) {
   const email = normalizeEmail(body.email);
   const password = String(body.password || "");
@@ -926,7 +1317,7 @@ async function handleLogin(state, body, origin) {
   }
   const beforeAssessments = [...(state.assessments.items || [])];
   if (isStaff(user) && body.localSnapshot) {
-    mergeSnapshot(state, body.localSnapshot);
+    applyStaffPush(state, user, body.localSnapshot);
     await emailNewlyCompleted(beforeAssessments, state.assessments.items, origin, state);
     await emailCombinedCoupleReports(state, origin);
   }
@@ -935,7 +1326,7 @@ async function handleLogin(state, body, origin) {
   user.updatedAt = user.lastLoginAt;
   const token = issueSession(state, user);
   await saveState(state);
-  const snapshot = isStaff(user) ? staffSnapshot(state) : patientSnapshot(state, user);
+  const snapshot = isStaff(user) ? staffSnapshot(state, user) : patientSnapshot(state, user);
   return json(200, { ok: true, token, user: publicUser(user), ...snapshot });
 }
 
@@ -947,6 +1338,9 @@ async function handleLoginWithInvite(state, body) {
   }
   if (user.status !== STATUS.active) {
     return json(403, { ok: false, error: "This account is not active." });
+  }
+  if (user.screeningCompletedAt || user.linkConsumedAt) {
+    return json(403, { ok: false, error: "This questionnaire link has already been used." });
   }
   const expires = Date.parse(user.expiresAt || "") || 0;
   if (expires && expires < Date.now()) {
@@ -973,8 +1367,14 @@ async function handleRegister(state, body) {
   if (password.length < 8) {
     return json(400, { ok: false, error: "Password must be at least 8 characters." });
   }
-  if (role === ROLES.patient) {
-    return json(400, { ok: false, error: "Patient registration is currently closed." });
+  if (role === ROLES.patient || role === ROLES.therapist) {
+    return json(400, {
+      ok: false,
+      error:
+        role === ROLES.therapist
+          ? "Therapist accounts are created by the admin."
+          : "Patient registration is currently closed.",
+    });
   }
   if (settings.allowTherapistSignup === false) {
     return json(400, { ok: false, error: "Therapist registration is currently closed." });
@@ -1017,7 +1417,7 @@ async function handleRegister(state, body) {
 async function handleHydrate(state, body) {
   const sessionUser = getSessionUser(state, body.sessionToken);
   if (sessionUser && isStaff(sessionUser)) {
-    return json(200, { ok: true, ...staffSnapshot(state) });
+    return json(200, { ok: true, ...staffSnapshot(state, sessionUser) });
   }
   if (sessionUser && sessionUser.role === ROLES.patient) {
     return json(200, { ok: true, ...patientSnapshot(state, sessionUser) });
@@ -1037,7 +1437,7 @@ async function handleHydrate(state, body) {
         return json(200, {
           ok: true,
           replace: false,
-          users: [user],
+          users: [publicUser(user)],
           assessments: { version: 1, items: [] },
           coupleSessions: { version: 1, sessions: {} },
           payments: { version: 1, currency: "ZAR", items: [] },
@@ -1054,11 +1454,11 @@ async function handlePush(state, body, origin) {
   if (!user) return json(401, { ok: false, error: "Please sign in again." });
   const beforeAssessments = [...(state.assessments.items || [])];
   if (isStaff(user)) {
-    mergeSnapshot(state, body);
+    applyStaffPush(state, user, body);
     await emailNewlyCompleted(beforeAssessments, state.assessments.items, origin, state);
     await emailCombinedCoupleReports(state, origin);
     await saveState(state);
-    return json(200, { ok: true, ...staffSnapshot(state) });
+    return json(200, { ok: true, ...staffSnapshot(state, user) });
   }
   const allowedUsers = Array.isArray(body.users)
     ? body.users.filter((entry) => entry && entry.id === user.id)
@@ -1323,11 +1723,495 @@ async function handleCompleteSignInLink(state, body) {
     ok: true,
     token: sessionToken,
     user: publicUser(user),
-    ...staffSnapshot(state),
+    ...staffSnapshot(state, user),
   });
 }
 
-async function handleRequest(body, { origin, allowSignInPreview } = {}) {
+function requireStaff(state, token) {
+  const actor = getSessionUser(state, token);
+  if (!actor || !isStaff(actor)) return { error: json(401, { ok: false, error: "Please sign in again." }) };
+  return { actor };
+}
+
+function requireAdmin(state, token) {
+  const staff = requireStaff(state, token);
+  if (staff.error) return staff;
+  if (staff.actor.role !== ROLES.admin) {
+    return { error: json(403, { ok: false, error: "Only the admin can do that." }) };
+  }
+  return staff;
+}
+
+function createTemporaryPassword() {
+  return crypto.randomBytes(9).toString("base64url");
+}
+
+function buildPatientLink(user, origin) {
+  const base = appBaseUrl(origin);
+  if (!base || !user?.inviteToken) return "";
+  const url = new URL(`${base}/`);
+  url.searchParams.set("invite", "1");
+  url.searchParams.set("patient", user.inviteToken);
+  const visibility = String(user.reportVisibility || "none");
+  if (visibility === "full") url.searchParams.set("results", "full");
+  else if (visibility === "short") url.searchParams.set("results", "short");
+  else if (visibility === "summary") url.searchParams.set("results", "summary");
+  else url.searchParams.set("results", "0");
+  return url.toString();
+}
+
+function formatExpiry(iso) {
+  const time = Date.parse(iso || "");
+  if (!Number.isFinite(time)) return "";
+  return new Date(time).toLocaleDateString("en-ZA", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+
+function ensureActiveInvite(state, user) {
+  if (!user || user.screeningCompletedAt || user.linkConsumedAt) return false;
+  const expires = Date.parse(user.expiresAt || "") || 0;
+  if (!user.inviteToken || (expires && expires < Date.now())) {
+    user.inviteToken = crypto.randomBytes(16).toString("hex");
+    user.expiresAt = new Date(Date.now() + linkExpiryDays(state) * 24 * 60 * 60 * 1000).toISOString();
+    user.updatedAt = new Date().toISOString();
+  }
+  return true;
+}
+
+function findAccessiblePatient(state, actor, patientId) {
+  const patient = (state.users || []).find((entry) => entry.id === patientId && entry.role === ROLES.patient);
+  if (!patient || !canAccessPatient(actor, patient)) return null;
+  return patient;
+}
+
+async function handleCreateTherapist(state, body) {
+  const { actor, error } = requireAdmin(state, body.sessionToken);
+  if (error) return error;
+  const name = String(body.name || "").trim();
+  const email = normalizeEmail(body.email);
+  let password = String(body.password || "");
+  if (!name) return json(400, { ok: false, error: "Please enter the therapist’s name." });
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return json(400, { ok: false, error: "Please enter a valid email address." });
+  }
+  if (state.users.some((entry) => entry.role !== ROLES.patient && normalizeEmail(entry.email) === email)) {
+    return json(400, { ok: false, error: "A staff account with this email already exists." });
+  }
+  if (password && password.length < 8) {
+    return json(400, { ok: false, error: "Password must be at least 8 characters." });
+  }
+  if (!password) password = createTemporaryPassword();
+  const salt = createSalt();
+  const user = {
+    id: createId("user"),
+    name,
+    email,
+    role: ROLES.therapist,
+    status: STATUS.active,
+    phone: String(body.phone || "").trim(),
+    notes: "",
+    salt,
+    passwordHash: hashPassword(password, salt),
+    passwordCustomized: true,
+    createdAt: new Date().toISOString(),
+    lastLoginAt: null,
+    updatedAt: new Date().toISOString(),
+  };
+  state.users.push(user);
+  appendActivity(state, {
+    actorUserId: actor.id,
+    actorName: actor.name,
+    actorRole: actor.role,
+    action: "therapist.created",
+    detail: `Therapist account created for ${name}`,
+  });
+  await saveState(state);
+  return json(200, {
+    ok: true,
+    password,
+    user: publicUser(user),
+    ...staffSnapshot(state, actor),
+  });
+}
+
+async function handleManageTherapist(state, body) {
+  const { actor, error } = requireAdmin(state, body.sessionToken);
+  if (error) return error;
+  const target = (state.users || []).find((entry) => entry.id === body.userId);
+  if (!target || target.role === ROLES.patient) {
+    return json(404, { ok: false, error: "Therapist account not found." });
+  }
+  if (target.role === ROLES.admin) {
+    return json(400, { ok: false, error: "The admin account cannot be changed here." });
+  }
+  const op = String(body.op || "");
+  let password = "";
+  if (op === "deactivate") {
+    target.status = STATUS.disabled;
+    target.updatedAt = new Date().toISOString();
+    appendActivity(state, {
+      actorUserId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: "therapist.deactivated",
+      detail: `Therapist account deactivated for ${target.name}`,
+    });
+  } else if (op === "activate") {
+    target.status = STATUS.active;
+    target.updatedAt = new Date().toISOString();
+    appendActivity(state, {
+      actorUserId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: "therapist.activated",
+      detail: `Therapist account activated for ${target.name}`,
+    });
+  } else if (op === "remove") {
+    state.users = state.users.filter((entry) => entry.id !== target.id);
+    for (const patient of state.users) {
+      if (!Array.isArray(patient.grantedTherapistIds)) continue;
+      patient.grantedTherapistIds = patient.grantedTherapistIds.filter((id) => id !== target.id);
+    }
+    appendActivity(state, {
+      actorUserId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: "therapist.removed",
+      detail: `Therapist account removed for ${target.name}`,
+    });
+  } else if (op === "reset") {
+    password = String(body.password || "");
+    if (password && password.length < 8) {
+      return json(400, { ok: false, error: "Password must be at least 8 characters." });
+    }
+    if (!password) password = createTemporaryPassword();
+    target.salt = createSalt();
+    target.passwordHash = hashPassword(password, target.salt);
+    target.passwordCustomized = true;
+    target.resetTokenHash = null;
+    target.resetTokenExpiresAt = null;
+    target.updatedAt = new Date().toISOString();
+    appendActivity(state, {
+      actorUserId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: "therapist.reset",
+      detail: `Password reset for ${target.name}`,
+    });
+  } else {
+    return json(400, { ok: false, error: "Unknown therapist action." });
+  }
+  await saveState(state);
+  return json(200, {
+    ok: true,
+    password: password || undefined,
+    user: target.role ? publicUser(state.users.find((entry) => entry.id === target.id) || target) : null,
+    ...staffSnapshot(state, actor),
+  });
+}
+
+async function handleSetPatientAccess(state, body) {
+  const { actor, error } = requireAdmin(state, body.sessionToken);
+  if (error) return error;
+  const patient = (state.users || []).find((entry) => entry.id === body.patientId && entry.role === ROLES.patient);
+  if (!patient) return json(404, { ok: false, error: "Patient not found." });
+  if (patientCategory(patient) !== "hospital") {
+    return json(400, { ok: false, error: "Private patients stay visible only to the admin." });
+  }
+  const requested = Array.isArray(body.therapistIds) ? body.therapistIds.map(String) : [];
+  const allowed = requested.filter((id) =>
+    state.users.some((entry) => entry.id === id && entry.role === ROLES.therapist && entry.status === STATUS.active)
+  );
+  patient.grantedTherapistIds = [...new Set(allowed)];
+  patient.updatedAt = new Date().toISOString();
+  appendActivity(state, {
+    actorUserId: actor.id,
+    actorName: actor.name,
+    actorRole: actor.role,
+    action: "access.updated",
+    patientUserId: patient.id,
+    clientCode: patient.clientCode || "",
+    detail: `Hospital access updated (${patient.grantedTherapistIds.length} therapist${patient.grantedTherapistIds.length === 1 ? "" : "s"})`,
+  });
+  await saveState(state);
+  return json(200, { ok: true, user: publicUser(patient), ...staffSnapshot(state, actor) });
+}
+
+async function handlePrepareLink(state, body, origin) {
+  const { actor, error } = requireStaff(state, body.sessionToken);
+  if (error) return error;
+  const patient = findAccessiblePatient(state, actor, body.patientId);
+  if (!patient) return json(404, { ok: false, error: "Patient not found." });
+  if (!ensureActiveInvite(state, patient)) {
+    return json(400, { ok: false, error: "This questionnaire is already complete, so the link has expired." });
+  }
+  const inviteUrl = buildPatientLink(patient, body.origin || origin);
+  await saveState(state);
+  return json(200, {
+    ok: true,
+    inviteUrl,
+    expiresAt: patient.expiresAt,
+    clientCode: patient.clientCode || "",
+    user: publicUser(patient),
+  });
+}
+
+async function handleSendQuestionnaireLink(state, body, origin) {
+  const { actor, error } = requireStaff(state, body.sessionToken);
+  if (error) return error;
+  const patient = findAccessiblePatient(state, actor, body.patientId);
+  if (!patient) return json(404, { ok: false, error: "Patient not found." });
+  if (!ensureActiveInvite(state, patient)) {
+    return json(400, { ok: false, error: "This questionnaire is already complete, so the link has expired." });
+  }
+  const to = normalizeEmail(body.to);
+  if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+    return json(400, { ok: false, error: "Please enter the email address to send the link to." });
+  }
+  if (body.keepEmail === true) {
+    patient.email = to;
+    patient.emailKept = true;
+    patient.updatedAt = new Date().toISOString();
+  }
+  const inviteUrl = buildPatientLink(patient, body.origin || origin);
+  const expiresLabel = formatExpiry(patient.expiresAt);
+  const message = [
+    "Hello,",
+    "",
+    "Your occupational therapist at Soulful Sensory OT has invited you to complete a questionnaire when you have a quiet moment.",
+    "",
+    inviteUrl,
+    "",
+    expiresLabel ? `The link expires on ${expiresLabel}. It stops working once the questionnaire is finished.` : "The link stops working once the questionnaire is finished.",
+    "",
+    "Kind regards,",
+    "Soulful Sensory OT",
+  ].join("\n");
+  appendActivity(state, {
+    actorUserId: actor.id,
+    actorName: actor.name,
+    actorRole: actor.role,
+    action: "link.sent",
+    patientUserId: patient.id,
+    clientCode: patient.clientCode || "",
+    detail: "Questionnaire link emailed",
+  });
+  let emailed = false;
+  let mailError = "";
+  try {
+    await sendGmail({
+      to,
+      subject: "Your questionnaire from Soulful Sensory OT",
+      message,
+      kind: "questionnaire-link",
+      inviteUrl,
+      expiresAt: expiresLabel,
+      name: "",
+    });
+    emailed = true;
+  } catch (err) {
+    mailError = err?.message || "The email could not be sent.";
+    console.error(`Questionnaire link email failed: ${mailError}`);
+  }
+  await saveState(state);
+  return json(200, {
+    ok: true,
+    emailed,
+    error: mailedErrorSafe(mailError),
+    inviteUrl,
+    expiresAt: patient.expiresAt,
+    emailKept: patient.emailKept === true,
+    user: publicUser(patient),
+    ...staffSnapshot(state, actor),
+  });
+}
+
+function mailedErrorSafe(mailError) {
+  return mailError || "";
+}
+
+async function handleStartInSession(state, body) {
+  const { actor, error } = requireStaff(state, body.sessionToken);
+  if (error) return error;
+  const patient = findAccessiblePatient(state, actor, body.patientId);
+  if (!patient) return json(404, { ok: false, error: "Patient not found." });
+  if (patient.screeningCompletedAt || patient.linkConsumedAt) {
+    return json(400, { ok: false, error: "This questionnaire is already complete." });
+  }
+  appendActivity(state, {
+    actorUserId: actor.id,
+    actorName: actor.name,
+    actorRole: actor.role,
+    action: "session.started",
+    patientUserId: patient.id,
+    clientCode: patient.clientCode || "",
+    detail: "Questionnaire started in session",
+  });
+  const token = issueSession(state, patient, 12 * 60 * 60 * 1000);
+  if (state.sessions[token]) {
+    state.sessions[token].kiosk = true;
+    state.sessions[token].startedBy = actor.id;
+    state.sessions[token].startedByName = actor.name || "";
+  }
+  await saveState(state);
+  return json(200, {
+    ok: true,
+    token,
+    user: publicUser(patient),
+    ...patientSnapshot(state, patient),
+    replace: true,
+  });
+}
+
+async function handleEndInSession(state, body) {
+  const token = String(body.sessionToken || "").trim();
+  const session = state.sessions?.[token];
+  if (!session?.kiosk) return json(401, { ok: false, error: "This session is not in progress." });
+  const patient = state.users.find((entry) => entry.id === session.userId);
+  appendActivity(state, {
+    actorUserId: session.startedBy || "",
+    actorName: session.startedByName || "",
+    actorRole: ROLES.therapist,
+    action: body.finished ? "session.finished" : "session.exited",
+    patientUserId: patient?.id || session.userId || "",
+    clientCode: patient?.clientCode || "",
+    detail: body.finished ? "In-session questionnaire finished" : "Device handed back before the questionnaire was finished",
+  });
+  delete state.sessions[token];
+  await saveState(state);
+  return json(200, { ok: true });
+}
+
+function parseAddressList(value) {
+  const seen = new Set();
+  const out = [];
+  String(value || "")
+    .split(/[\s,;]+/)
+    .forEach((part) => {
+      const email = normalizeEmail(part);
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || seen.has(email)) return;
+      seen.add(email);
+      out.push(email);
+    });
+  return out;
+}
+
+function snapshotPublicUrl(origin) {
+  const base = appBaseUrl(origin);
+  return base ? `${base}/snapshot/` : "/snapshot/";
+}
+
+async function handleSendSnapshotGroup(state, body, origin) {
+  const { actor, error } = requireStaff(state, body.sessionToken);
+  if (error) return error;
+  const addresses = parseAddressList(body.addresses);
+  if (!addresses.length) {
+    return json(400, { ok: false, error: "Enter at least one email address, separated by a comma or a new line." });
+  }
+  if (addresses.length > 40) {
+    return json(400, { ok: false, error: "Send to 40 people or fewer at a time." });
+  }
+  const inviteUrl = snapshotPublicUrl(body.origin || origin);
+  const message = [
+    "Hello,",
+    "",
+    "Your occupational therapist at Soulful Sensory OT has invited you to take a short snapshot. It takes about two minutes, and nothing you enter is stored.",
+    "",
+    inviteUrl,
+    "",
+    "Kind regards,",
+    "Soulful Sensory OT",
+  ].join("\n");
+  let sent = 0;
+  let failed = 0;
+  let mailError = "";
+  for (const to of addresses) {
+    try {
+      await sendGmail({
+        to,
+        subject: "A short snapshot from Soulful Sensory OT",
+        message,
+        kind: "snapshot-invite",
+        inviteUrl,
+        name: "",
+      });
+      sent += 1;
+    } catch (err) {
+      failed += 1;
+      if (!mailError) mailError = err?.message || "The email could not be sent.";
+    }
+  }
+  if (sent > 0) {
+    appendActivity(state, {
+      actorUserId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: "snapshot.group",
+      detail:
+        failed > 0
+          ? `Snapshot link sent to ${sent} of ${addresses.length} people`
+          : `Snapshot link sent to ${sent} ${sent === 1 ? "person" : "people"}`,
+    });
+    await saveState(state);
+  }
+  return json(sent > 0 || !mailError ? 200 : 400, {
+    ok: sent > 0 || !mailError,
+    sent,
+    failed,
+    total: addresses.length,
+    inviteUrl,
+    error: sent === addresses.length ? "" : mailError,
+    ...(actor.role === ROLES.admin ? { activityLog: (state.activityLog || []).slice(-500) } : {}),
+  });
+}
+
+async function handleRecordActivity(state, body) {
+  const { actor, error } = requireStaff(state, body.sessionToken);
+  if (error) return error;
+  const allowed = new Set([
+    "report.viewed",
+    "report.downloaded",
+    "link.copied",
+    "paper.printed",
+    "paper.entered",
+    "session.exited",
+  ]);
+  const action = String(body.activity || body.event || "");
+  if (!allowed.has(action)) return json(400, { ok: false, error: "Unknown activity." });
+  const patient = body.patientId ? findAccessiblePatient(state, actor, body.patientId) : null;
+  if (body.patientId && !patient) return json(404, { ok: false, error: "Patient not found." });
+  appendActivity(state, {
+    actorUserId: actor.id,
+    actorName: actor.name,
+    actorRole: actor.role,
+    action,
+    patientUserId: patient?.id || "",
+    clientCode: patient?.clientCode || "",
+    detail: String(body.detail || "").slice(0, 240),
+  });
+  await saveState(state);
+  return json(200, { ok: true, ...(actor.role === ROLES.admin ? { activityLog: state.activityLog.slice(-500) } : {}) });
+}
+
+let requestQueue = Promise.resolve();
+
+function enqueueRequest(task) {
+  const run = requestQueue.then(task, task);
+  requestQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
+async function handleRequest(body, options) {
+  return enqueueRequest(() => handleRequestUnlocked(body, options));
+}
+
+async function handleRequestUnlocked(body, { origin, allowSignInPreview } = {}) {
   const finish = (result) => {
     const fromEnv = String(process.env.APP_ORIGIN || "").trim().replace(/\/$/, "");
     const published = fromEnv || String(origin || "").trim().replace(/\/$/, "");
@@ -1358,6 +2242,15 @@ async function handleRequest(body, { origin, allowSignInPreview } = {}) {
   const state = await loadState();
   try {
     if (action === "login") return finish(await handleLogin(state, body, origin));
+    if (action === "createTherapist") return finish(await handleCreateTherapist(state, body));
+    if (action === "manageTherapist") return finish(await handleManageTherapist(state, body));
+    if (action === "setPatientAccess") return finish(await handleSetPatientAccess(state, body));
+    if (action === "prepareQuestionnaireLink") return finish(await handlePrepareLink(state, body, origin));
+    if (action === "sendQuestionnaireLink") return finish(await handleSendQuestionnaireLink(state, body, origin));
+    if (action === "sendSnapshotGroup") return finish(await handleSendSnapshotGroup(state, body, origin));
+    if (action === "startInSession") return finish(await handleStartInSession(state, body));
+    if (action === "endInSession") return finish(await handleEndInSession(state, body));
+    if (action === "recordActivity") return finish(await handleRecordActivity(state, body));
     if (action === "loginWithInvite") return finish(await handleLoginWithInvite(state, body));
     if (action === "register") return finish(await handleRegister(state, body));
     if (action === "hydrate") return finish(await handleHydrate(state, body));

@@ -143,8 +143,9 @@ function publicUser(user) {
     name: user.name,
     firstName: user.firstName || "",
     surname: user.surname || "",
-    email: user.email,
-    alternateEmail: user.alternateEmail || "",
+    email: user.role === "patient" && user.emailKept === false ? "" : user.email || "",
+    alternateEmail:
+      user.role === "patient" && user.emailKept === false ? "" : user.alternateEmail || "",
     emailLabel: user.emailLabel || "",
     alternateEmailLabel: user.alternateEmailLabel || "",
     role: user.role,
@@ -163,6 +164,12 @@ function publicUser(user) {
     assessmentId: user.assessmentId || null,
     reportVisibility: user.reportVisibility || "",
     screeningCompletedAt: user.screeningCompletedAt || null,
+    clientCode: user.clientCode || "",
+    category: user.category === "hospital" ? "hospital" : user.role === "patient" ? "private" : "",
+    grantedTherapistIds: Array.isArray(user.grantedTherapistIds) ? user.grantedTherapistIds.slice() : [],
+    emailKept: user.emailKept === true,
+    ageGroup: user.ageGroup || "",
+    linkConsumedAt: user.linkConsumedAt || null,
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt || null,
     updatedAt: user.updatedAt || null,
@@ -413,8 +420,8 @@ async function registerUser({ name, email, password, role, phone = "" }) {
   if (requestedRole === AUTH_ROLES.patient && !settings.allowPatientSignup) {
     return { ok: false, error: "Patient registration is currently closed." };
   }
-  if (requestedRole === AUTH_ROLES.therapist && !settings.allowTherapistSignup) {
-    return { ok: false, error: "Therapist registration is currently closed." };
+  if (requestedRole === AUTH_ROLES.therapist) {
+    return { ok: false, error: "Therapist accounts are created by the admin." };
   }
   if (findUserByEmail(normalizedEmail)) {
     return { ok: false, error: "An account with this email already exists." };
@@ -614,7 +621,20 @@ function resolveQuestionnaireAssignment(type, lifeContext = "") {
  * The same email can be used again, including for a different questionnaire.
  * Does not sign in as the patient. All questionnaire types expire after `expiryDays`.
  */
+function linkExpiryDays() {
+  const configured = Number(
+    (typeof APP_CONFIG !== "undefined" && (APP_CONFIG.linkExpiryDays || APP_CONFIG.questionnaireExpiryDays)) || 7
+  );
+  if (!Number.isFinite(configured) || configured < 1) return 7;
+  return Math.round(configured);
+}
+
+function normaliseClientCode(value) {
+  return String(value || "").trim().toUpperCase();
+}
+
 async function createPatientAccount({
+  clientCode,
   firstName,
   surname,
   email,
@@ -624,9 +644,10 @@ async function createPatientAccount({
   questionnaireType,
   lifeContext = "",
   reasonForReferral,
+  category,
   createdByUserId = null,
   reportVisibility = "",
-  expiryDays = 14,
+  expiryDays = linkExpiryDays(),
   assessmentId = null,
 }) {
   await ensureAdminSeed();
@@ -639,53 +660,70 @@ async function createPatientAccount({
     return { ok: false, error: "Sign in as a therapist to create a patient account." };
   }
 
-  const trimmedFirst = String(firstName || "").trim();
-  const trimmedSurname = String(surname || "").trim();
+  const isAdmin = actor.role === AUTH_ROLES.admin;
+  const patientCategory = !isAdmin || category === "hospital" ? "hospital" : "private";
+  const hospital = patientCategory === "hospital";
+  const code = hospital ? normaliseClientCode(clientCode) : "";
+  const trimmedFirst = hospital ? "" : String(firstName || "").trim();
+  const trimmedSurname = hospital ? "" : String(surname || "").trim();
   const fullName = [trimmedFirst, trimmedSurname].filter(Boolean).join(" ");
-  const isTeen = resolveQuestionnaireAssignment(String(questionnaireType || "").trim(), lifeContext)?.questionnaireType === "teen";
-  let normalizedEmail = normalizeEmail(email);
-  let normalizedAlternate = normalizeEmail(alternateEmail);
-  const trimmedPhone = String(phone || "").trim();
+  const isTeen =
+    resolveQuestionnaireAssignment(String(questionnaireType || "").trim(), lifeContext)?.questionnaireType === "teen";
+  let normalizedEmail = hospital ? "" : normalizeEmail(email);
+  let normalizedAlternate = hospital ? "" : normalizeEmail(alternateEmail);
+  const trimmedPhone = hospital ? "" : String(phone || "").trim();
   const trimmedAge = String(age || "").trim();
-  const trimmedReason = String(reasonForReferral || "").trim();
+  const trimmedReason = hospital ? "" : String(reasonForReferral || "").trim();
   const type = String(questionnaireType || "").trim();
   const resolved = resolveQuestionnaireAssignment(type, lifeContext);
   if (!resolved) {
-    return { ok: false, error: "Please choose a questionnaire type." };
+    return { ok: false, error: "Please choose a questionnaire." };
   }
-
-  if (!trimmedFirst) return { ok: false, error: "Please enter the patient’s name." };
-  if (!trimmedSurname) return { ok: false, error: "Please enter the patient’s surname." };
   const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (isTeen && !normalizedEmail && normalizedAlternate) {
+  if (hospital) {
+    if (!/^[A-Z0-9][A-Z0-9-]{1,31}$/.test(code)) {
+      return { ok: false, error: "Enter a client code such as MHF-0142. Use letters, numbers and hyphens." };
+    }
+    const duplicate = getUsers().find(
+      (entry) =>
+        entry.role === AUTH_ROLES.patient &&
+        entry.category === "hospital" &&
+        normaliseClientCode(entry.clientCode) === code &&
+        entry.status !== AUTH_STATUS.disabled
+    );
+    if (duplicate) return { ok: false, error: "That client code is already in use." };
+  } else if (!trimmedFirst) {
+    return { ok: false, error: "Please enter the patient’s name." };
+  }
+  if (!hospital && isTeen && !normalizedEmail && normalizedAlternate) {
     normalizedEmail = normalizedAlternate;
     normalizedAlternate = "";
   }
   if (normalizedAlternate && normalizedAlternate === normalizedEmail) normalizedAlternate = "";
-  if (!normalizedEmail || !emailPattern.test(normalizedEmail)) {
-    return {
-      ok: false,
-      error: isTeen
-        ? "Enter the teen’s email, the parent’s email, or both."
-        : "Please enter a valid email address.",
-    };
+  if (normalizedEmail && !emailPattern.test(normalizedEmail)) {
+    return { ok: false, error: "Enter a valid email address, or leave it blank." };
   }
   if (normalizedAlternate && !emailPattern.test(normalizedAlternate)) {
     return { ok: false, error: "Please enter a valid second email address." };
   }
-  if (!trimmedPhone) return { ok: false, error: "Please enter a contact number." };
-  const ageNumber = Number(trimmedAge);
-  if (trimmedAge && (!Number.isFinite(ageNumber) || ageNumber < 0 || ageNumber > 120)) {
-    return { ok: false, error: "Please enter a valid age, or leave it blank." };
+  let ageValue = "";
+  if (trimmedAge) {
+    const ageNumber = Number(trimmedAge);
+    if (!Number.isFinite(ageNumber) || ageNumber < 0 || ageNumber > 120) {
+      return { ok: false, error: "Please enter a valid age, or leave it blank." };
+    }
+    ageValue = String(Math.round(ageNumber));
   }
-  if (!trimmedReason) return { ok: false, error: "Please enter the reason for referral." };
-  if (findStaffByEmail(normalizedEmail) || (normalizedAlternate && findStaffByEmail(normalizedAlternate))) {
+  if (
+    (normalizedEmail && findStaffByEmail(normalizedEmail)) ||
+    (normalizedAlternate && findStaffByEmail(normalizedAlternate))
+  ) {
     return {
       ok: false,
-      error: "This email is used for a therapist or admin sign-in. Use the email the questionnaire should be sent to.",
+      error: "This email is used for a therapist or admin sign-in. Leave it blank, or use a different address.",
     };
   }
-  const emailLabel = isTeen ? (normalizeEmail(email) ? "teen" : "parent") : "";
+  const emailLabel = normalizedEmail && isTeen ? (normalizeEmail(email) ? "teen" : "parent") : "";
   const alternateEmailLabel = normalizedAlternate ? (isTeen ? "parent" : "second") : "";
 
   const password = createTemporaryPassword();
@@ -696,17 +734,22 @@ async function createPatientAccount({
 
   const user = {
     id: createId(),
-    name: fullName,
+    name: fullName || code,
     firstName: trimmedFirst,
     surname: trimmedSurname,
     email: normalizedEmail,
+    emailKept: Boolean(normalizedEmail),
     alternateEmail: normalizedAlternate,
     emailLabel,
     alternateEmailLabel,
     role: AUTH_ROLES.patient,
     status: AUTH_STATUS.active,
     phone: trimmedPhone,
-    age: trimmedAge ? String(Math.round(ageNumber)) : "",
+    age: ageValue,
+    ageGroup: type,
+    clientCode: code,
+    category: patientCategory,
+    grantedTherapistIds: [],
     notes: "",
     questionnaireType: resolved.questionnaireType,
     lifeContext: resolved.lifeContext,
@@ -804,6 +847,8 @@ function markPatientScreeningComplete(userId) {
   }
   if (!user.screeningCompletedAt) {
     user.screeningCompletedAt = new Date().toISOString();
+    user.linkConsumedAt = user.linkConsumedAt || user.screeningCompletedAt;
+    user.inviteToken = "";
     user.updatedAt = user.screeningCompletedAt;
     saveUsers(users);
   }
@@ -1121,6 +1166,19 @@ function updateUserById(userId, patch) {
   if (typeof patch.lifeContext === "string") target.lifeContext = patch.lifeContext.trim();
   if (typeof patch.expiresAt === "string") target.expiresAt = patch.expiresAt;
   if (typeof patch.reportVisibility === "string") target.reportVisibility = patch.reportVisibility.trim();
+  if (typeof patch.clientCode === "string") target.clientCode = patch.clientCode.trim();
+  if (typeof patch.category === "string") target.category = patch.category === "hospital" ? "hospital" : "private";
+  if (Array.isArray(patch.grantedTherapistIds)) target.grantedTherapistIds = patch.grantedTherapistIds.slice();
+  if (typeof patch.emailKept === "boolean") target.emailKept = patch.emailKept;
+  if (typeof patch.email === "string") target.email = normalizeEmail(patch.email);
+  if (typeof patch.inviteToken === "string") target.inviteToken = patch.inviteToken;
+  if (typeof patch.ageGroup === "string") target.ageGroup = patch.ageGroup.trim();
+  if (patch.role === AUTH_ROLES.admin) {
+    const adminEmail = normalizeEmail(authConfig().adminEmail || "soulfulsensoryot@gmail.com");
+    if (normalizeEmail(target.email) !== adminEmail) {
+      return { ok: false, error: "Only the practice admin can hold the admin role." };
+    }
+  }
   if (typeof patch.assessmentId === "string") target.assessmentId = patch.assessmentId;
   if (patch.role) target.role = patch.role;
   if (patch.status) target.status = patch.status;
@@ -1185,6 +1243,132 @@ function formatAuthDate(iso) {
   }
 }
 
+async function createTherapistAccount({ name, email, password, phone = "" }) {
+  const actor = getCurrentUser();
+  if (!actor || actor.role !== AUTH_ROLES.admin || actor.status !== AUTH_STATUS.active) {
+    return { ok: false, error: "Only the admin can add a therapist." };
+  }
+  const trimmedName = String(name || "").trim();
+  const normalizedEmail = normalizeEmail(email);
+  let trimmedPassword = String(password || "");
+  if (!trimmedName) return { ok: false, error: "Please enter the therapist’s name." };
+  if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    return { ok: false, error: "Please enter a valid email address." };
+  }
+  if (trimmedPassword && trimmedPassword.length < 8) {
+    return { ok: false, error: "Password must be at least 8 characters." };
+  }
+  if (!trimmedPassword) trimmedPassword = createTemporaryPassword();
+  if (findStaffByEmail(normalizedEmail)) {
+    return { ok: false, error: "A staff account with this email already exists." };
+  }
+  if (practiceServerReady() && typeof SsotBackend.practiceAction === "function") {
+    try {
+      const remote = await SsotBackend.practiceAction("createTherapist", {
+        name: trimmedName,
+        email: normalizedEmail,
+        password: trimmedPassword,
+        phone: String(phone || "").trim(),
+      });
+      return remote?.ok ? remote : { ok: false, error: remote?.error || "Could not add the therapist." };
+    } catch (err) {
+      return { ok: false, error: err?.message || "Could not reach the practice server." };
+    }
+  }
+  const salt = createSalt();
+  const user = {
+    id: createId(),
+    name: trimmedName,
+    email: normalizedEmail,
+    role: AUTH_ROLES.therapist,
+    status: AUTH_STATUS.active,
+    phone: String(phone || "").trim(),
+    notes: "",
+    salt,
+    passwordHash: await hashPassword(trimmedPassword, salt),
+    passwordCustomized: true,
+    createdAt: new Date().toISOString(),
+    lastLoginAt: null,
+    updatedAt: new Date().toISOString(),
+  };
+  const users = getUsers();
+  users.push(user);
+  saveUsers(users);
+  return { ok: true, user: publicUser(user), password: trimmedPassword };
+}
+
+async function manageTherapistAccount({ userId, op, password = "" }) {
+  const actor = getCurrentUser();
+  if (!actor || actor.role !== AUTH_ROLES.admin) {
+    return { ok: false, error: "Only the admin can change therapist accounts." };
+  }
+  if (practiceServerReady() && typeof SsotBackend.practiceAction === "function") {
+    try {
+      const remote = await SsotBackend.practiceAction("manageTherapist", { userId, op, password });
+      return remote?.ok ? remote : { ok: false, error: remote?.error || "Could not update the therapist." };
+    } catch (err) {
+      return { ok: false, error: err?.message || "Could not reach the practice server." };
+    }
+  }
+  const users = getUsers();
+  const target = users.find((entry) => entry.id === userId);
+  if (!target || target.role === AUTH_ROLES.patient) return { ok: false, error: "Therapist account not found." };
+  if (target.role === AUTH_ROLES.admin) return { ok: false, error: "The admin account cannot be changed here." };
+  let nextPassword = "";
+  if (op === "deactivate") target.status = AUTH_STATUS.disabled;
+  else if (op === "activate") target.status = AUTH_STATUS.active;
+  else if (op === "remove") {
+    saveUsers(users.filter((entry) => entry.id !== userId));
+    return { ok: true };
+  } else if (op === "reset") {
+    nextPassword = String(password || "") || createTemporaryPassword();
+    if (nextPassword.length < 8) return { ok: false, error: "Password must be at least 8 characters." };
+    target.salt = createSalt();
+    target.passwordHash = await hashPassword(nextPassword, target.salt);
+    target.passwordCustomized = true;
+  } else {
+    return { ok: false, error: "Unknown therapist action." };
+  }
+  target.updatedAt = new Date().toISOString();
+  saveUsers(users);
+  return { ok: true, user: publicUser(target), password: nextPassword || undefined };
+}
+
+async function setPatientAccess(patientId, therapistIds) {
+  const actor = getCurrentUser();
+  if (!actor || actor.role !== AUTH_ROLES.admin) {
+    return { ok: false, error: "Only the admin can choose who can open a hospital patient." };
+  }
+  const ids = Array.isArray(therapistIds) ? therapistIds.map(String) : [];
+  if (practiceServerReady() && typeof SsotBackend.practiceAction === "function") {
+    try {
+      const remote = await SsotBackend.practiceAction("setPatientAccess", { patientId, therapistIds: ids });
+      return remote?.ok ? remote : { ok: false, error: remote?.error || "Could not update access." };
+    } catch (err) {
+      return { ok: false, error: err?.message || "Could not reach the practice server." };
+    }
+  }
+  const users = getUsers();
+  const patient = users.find((entry) => entry.id === patientId && entry.role === AUTH_ROLES.patient);
+  if (!patient) return { ok: false, error: "Patient not found." };
+  if (patient.category !== "hospital") {
+    return { ok: false, error: "Private patients stay visible only to the admin." };
+  }
+  patient.grantedTherapistIds = ids;
+  patient.updatedAt = new Date().toISOString();
+  saveUsers(users);
+  return { ok: true, user: publicUser(patient) };
+}
+
+function isolatePatientSession(userId) {
+  const users = getUsers();
+  const patient = users.find((entry) => entry.id === userId && entry.role === AUTH_ROLES.patient);
+  if (!patient) return { ok: false, error: "Patient not found." };
+  writeJson(AUTH_USERS_KEY, [patient]);
+  setSession(patient.id, patient.role);
+  return { ok: true, user: publicUser(patient) };
+}
+
 const Auth = {
   ROLES: AUTH_ROLES,
   STATUS: AUTH_STATUS,
@@ -1192,11 +1376,17 @@ const Auth = {
   getSettings,
   saveSettings,
   getCurrentUser,
+  setSession,
   isLoggedIn,
   hasRole,
   canAccessClinicianTools,
   registerUser,
   createPatientAccount,
+  createTherapistAccount,
+  manageTherapistAccount,
+  setPatientAccess,
+  isolatePatientSession,
+  linkExpiryDays,
   setPatientDeliveryEmail,
   patientTemporaryPassword,
   resetPatientPassword,

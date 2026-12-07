@@ -39,9 +39,12 @@ const APP_CONFIG = {
   practiceName: "Soulful Sensory OT",
   /** Patients are created by a therapist; public self-signup stays off. */
   allowPatientSignup: false,
-  allowTherapistSignup: true,
+  /** Therapist accounts are created by the admin. Public signup stays closed. */
+  allowTherapistSignup: false,
   /** Therapist signups stay pending until you approve them in Settings. */
   requireTherapistApproval: true,
+  /** Questionnaire links expire after this many days, and again once they are completed. */
+  linkExpiryDays: 7,
 
   /**
    * Incomplete questionnaires expire after this many days (from first save).

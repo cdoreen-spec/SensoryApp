@@ -109,14 +109,27 @@ const state = {
   dashboardSearch: "",
   dashboardNotice: null,
   dashboardTab: "register", // register | preferences | create
+  patientCategoryTab: "private", // private | hospital
+  linkPanel: null,
+  accessPanelPatientId: null,
+  paperPatientId: null,
+  paperError: null,
+  kiosk: false,
+  kioskCode: "",
+  kioskPatientId: null,
+  kioskFinishing: false,
+  therapistNotice: null,
+  therapistError: null,
   prefsNotice: null,
   patientForm: {
+    clientCode: "",
     firstName: "",
     surname: "",
     email: "",
     alternateEmail: "",
     phone: "",
     age: "",
+    category: "private",
     questionnaireType: "adult-home",
     reasonForReferral: "",
   },
@@ -446,13 +459,16 @@ function canAccessTherapistDashboard() {
 }
 
 function emptyPatientForm() {
+  const admin = typeof isPlatformAdmin === "function" && isPlatformAdmin();
   return {
+    clientCode: "",
     firstName: "",
     surname: "",
     email: "",
     alternateEmail: "",
     phone: "",
     age: "",
+    category: admin ? "private" : "hospital",
     questionnaireType: "adult-home",
     reasonForReferral: "",
   };
@@ -712,13 +728,14 @@ function createAssignedAssessment(user) {
     coupleId: coupleSessionId,
     couplePartner: null,
     demographics: {
-      name: fullName,
+      name: user.category === "hospital" && user.clientCode ? user.clientCode : fullName,
       age: user.age || "",
-      email: user.email || "",
+      email: user.emailKept ? user.email || "" : "",
       occupation: "",
       parentName: "",
       partnerName: "",
       phone: user.phone || "",
+      clientCode: user.category === "hospital" ? user.clientCode || "" : "",
     },
     reasonForReferral: user.reasonForReferral || "",
     answers: emptyAnswers(),
@@ -732,7 +749,8 @@ function createAssignedAssessment(user) {
     patientUserId: user.id,
     step: 1,
     summary: {
-      patientName: fullName,
+      patientName: user.category === "hospital" && user.clientCode ? user.clientCode : fullName,
+      clientCode: user.category === "hospital" ? user.clientCode || "" : "",
       firstName: user.firstName || firstName,
       surname: user.surname || surname,
       parentName: "",
@@ -6165,13 +6183,16 @@ function filteredDashboardAssessments() {
   const query = String(state.dashboardSearch || "")
     .trim()
     .toLowerCase();
-  const items = getDashboardQuestionnaireItems();
+  const items =
+    typeof Hospital !== "undefined" ? Hospital.visibleItems(getDashboardQuestionnaireItems()) : getDashboardQuestionnaireItems();
   if (!query) return items;
   return items.filter((item) => {
     const s = item.summary || {};
     const status = assessmentStatus(item);
     const haystack = [
       s.patientName,
+      s.clientCode,
+      item.demographics?.clientCode,
       s.firstName,
       s.surname,
       s.parentName,
@@ -6196,6 +6217,10 @@ function filteredDashboardAssessments() {
 function dashboardPatientName(item) {
   const summary = item.summary || {};
   const demo = item.demographics || {};
+  if (typeof Hospital !== "undefined" && typeof patientAccountForAssessment === "function") {
+    const code = Hospital.displayCode(patientAccountForAssessment(item), item);
+    if (code) return code;
+  }
   return (
     summary.patientName ||
     [summary.firstName, summary.surname].filter(Boolean).join(" ") ||
@@ -6240,7 +6265,8 @@ function renderDashboardAssessmentRow(item) {
       ? summary.progressLabel || questionnaireProgressLabel(item.step)
       : "";
   const context = lifeContextDisplay(item.lifeContext);
-  const email = summary.email || item.demographics?.email || "";
+  const patientRecord = typeof patientAccountForAssessment === "function" ? patientAccountForAssessment(item) : null;
+  const email = patientRecord?.emailKept ? patientRecord.email || summary.email || item.demographics?.email || "" : "";
   const domains = Array.isArray(summary.domainProfiles) ? summary.domainProfiles : [];
   const domainLine = assigned || incomplete
     ? progressLine
@@ -6315,15 +6341,22 @@ function renderDashboardAssessmentRow(item) {
         ${
           assigned
             ? renderDashboardRowActionSelect(rowId, [
+                ...(typeof Hospital !== "undefined"
+                  ? Hospital.rowActions(item).filter((entry) => entry.value !== "email-questionnaire-link")
+                  : []),
                 ...deliveryEmailActions(item),
                 ...(whatsappPhoneDigits(summary.phone || item.demographics?.phone || "")
                   ? [{ value: "send-patient-whatsapp", label: "WhatsApp" }]
                   : []),
-                { value: "copy-patient-invite", label: "Copy link" },
                 { value: "delete-assessment", label: "Remove" },
               ])
             : incomplete
             ? `<button type="button" class="btn btn-primary btn--compact" data-action="continue-assessment" data-assessment-id="${rowId}">Continue</button>
+        ${
+          typeof Hospital !== "undefined"
+            ? renderDashboardRowActionSelect(rowId, Hospital.rowActions(item))
+            : ""
+        }
         <button type="button" class="dash-row__remove" data-action="delete-assessment" data-assessment-id="${rowId}" title="Remove from this device">Remove</button>`
             : `<div class="dash-report-switch" role="group" aria-label="Open report">
           <button type="button" class="dash-report-switch__btn${preferredLength === REPORT_LENGTH.summary ? " is-preferred" : ""}" data-action="open-assessment-summary" data-assessment-id="${rowId}">Summary</button>
@@ -6336,6 +6369,11 @@ function renderDashboardAssessmentRow(item) {
             ? `<button type="button" class="dash-row__tool" data-action="download-assessment" data-report-file="download" data-assessment-id="${rowId}">Download</button>
         <button type="button" class="dash-row__tool report-file-actions__whatsapp" data-action="download-assessment" data-report-file="whatsapp" data-assessment-id="${rowId}">WhatsApp</button>`
             : `<button type="button" class="dash-row__tool" data-action="download-assessment" data-assessment-id="${rowId}">Save or share</button>`
+        }
+        ${
+          typeof Hospital !== "undefined" && Hospital.rowActions(item).some((entry) => entry.value === "grant-access")
+            ? `<button type="button" class="dash-row__tool" data-action="grant-access" data-assessment-id="${rowId}">Choose therapists</button>`
+            : ""
         }
         <button type="button" class="dash-row__remove" data-action="delete-assessment" data-assessment-id="${rowId}" title="Remove from this device">Remove</button>`
         }
@@ -6416,6 +6454,13 @@ function renderDeliveryEmailDetails(details) {
 }
 
 function renderCreatedPatientSuccess(details) {
+  if (typeof Hospital !== "undefined" && Hospital.renderCreated) {
+    return Hospital.renderCreated(details) + (typeof Hospital.renderAccessPanel === "function" ? "" : "");
+  }
+  return renderCreatedPatientSuccessLegacy(details);
+}
+
+function renderCreatedPatientSuccessLegacy(details) {
   const sending = state.patientSendStatus === "sending";
   const sent = state.patientSendStatus === "sent";
   const failed = state.patientSendStatus === "error";
@@ -6530,6 +6575,11 @@ function renderTeenEmailPreview() {
 }
 
 function renderCreatePatientForm() {
+  if (typeof Hospital !== "undefined" && Hospital.renderCreateForm) return Hospital.renderCreateForm();
+  return renderCreatePatientFormLegacy();
+}
+
+function renderCreatePatientFormLegacy() {
   const form = state.patientForm || emptyPatientForm();
   const type = form.questionnaireType || "adult-home";
   const assignment = parseQuestionnaireAssignment(type);
@@ -6701,7 +6751,10 @@ function renderDashboard() {
   maybeNotifyExpiringQuestionnaires();
   const prefsTab = state.dashboardTab === "preferences";
   const createTab = state.dashboardTab === "create";
-  const allItems = getDashboardQuestionnaireItems();
+  const allItems =
+    typeof Hospital !== "undefined"
+      ? Hospital.visibleItems(getDashboardQuestionnaireItems())
+      : getDashboardQuestionnaireItems();
   const items = filteredDashboardAssessments();
   const stats = getDashboardStats(allItems);
   const rows = items.map(renderDashboardAssessmentRow).join("");
@@ -6764,6 +6817,10 @@ function renderDashboard() {
                   ${renderTherapistPasswordForm({ backAction: "dashboard-tab", backLabel: "Back to register", backTab: "register" })}
                 </section>`
             : `
+      ${typeof Hospital !== "undefined" ? Hospital.renderSnapshotTools() : ""}
+      ${typeof Hospital !== "undefined" ? Hospital.renderCategoryTabs() : ""}
+      ${typeof Hospital !== "undefined" ? Hospital.renderAccessPanel() : ""}
+      ${typeof Hospital !== "undefined" ? Hospital.renderLinkPanel() : ""}
       <div class="dashboard__stats" role="list">
         <div class="dashboard__stat" role="listitem">
           <span class="dashboard__stat-value">${stats.complete}</span>
@@ -6812,7 +6869,7 @@ function renderDashboard() {
             <input
               type="search"
               data-dashboard-search
-              placeholder="Search name, email, or status…"
+              placeholder="Search name, client code, or status…"
               value="${escapeHtml(state.dashboardSearch || "")}"
             />
           </label>
@@ -7861,13 +7918,21 @@ function renderSettings() {
   }
 
   const tabSetting =
-    state.settingsTab === "users" || state.settingsTab === "settings" || state.settingsTab === "test-lab"
+    state.settingsTab === "users" ||
+    state.settingsTab === "settings" ||
+    state.settingsTab === "test-lab" ||
+    state.settingsTab === "therapists" ||
+    state.settingsTab === "activity"
       ? state.settingsTab
       : "overview";
   const tab = tabSetting === "test-lab" && adminPreviewMode() !== "admin" ? "overview" : tabSetting;
   const title =
     tab === "users"
       ? "Users"
+      : tab === "therapists"
+        ? "Therapists"
+        : tab === "activity"
+          ? "Activity"
       : tab === "settings"
         ? "App settings"
         : tab === "test-lab"
@@ -7875,7 +7940,11 @@ function renderSettings() {
           : "Practice overview";
   const lead =
     tab === "users"
-      ? "Approve therapists, edit roles, and manage accounts for Soulful Sensory OT."
+      ? "Patient and staff accounts already on this practice."
+      : tab === "therapists"
+        ? "Add a therapist, or deactivate, remove and reset their password."
+        : tab === "activity"
+          ? "A record of who opened reports, sent links, and added patients."
       : tab === "settings"
         ? "Practice name, clinician email, and who can create accounts."
         : tab === "test-lab"
@@ -7911,6 +7980,8 @@ function renderSettings() {
       <div class="settings-tabs" role="tablist" aria-label="Admin sections">
         <button type="button" class="settings-tab ${tab === "overview" ? "is-active" : ""}" role="tab" aria-selected="${tab === "overview"}" data-action="settings-tab" data-tab="overview">Overview</button>
         <button type="button" class="settings-tab ${tab === "users" ? "is-active" : ""}" role="tab" aria-selected="${tab === "users"}" data-action="settings-tab" data-tab="users">Users</button>
+        <button type="button" class="settings-tab ${tab === "therapists" ? "is-active" : ""}" role="tab" aria-selected="${tab === "therapists"}" data-action="settings-tab" data-tab="therapists">Therapists</button>
+        <button type="button" class="settings-tab ${tab === "activity" ? "is-active" : ""}" role="tab" aria-selected="${tab === "activity"}" data-action="settings-tab" data-tab="activity">Activity</button>
         <button type="button" class="settings-tab ${tab === "settings" ? "is-active" : ""}" role="tab" aria-selected="${tab === "settings"}" data-action="settings-tab" data-tab="settings">App settings</button>
         ${
           adminPreviewMode() === "admin"
@@ -7929,6 +8000,14 @@ function renderSettings() {
               ? renderSettingsAppPanel()
               : tab === "users"
                 ? renderSettingsUsersPanel()
+                : tab === "therapists"
+                  ? typeof Hospital !== "undefined"
+                    ? Hospital.renderTherapistTools()
+                    : ""
+                  : tab === "activity"
+                    ? typeof Hospital !== "undefined"
+                      ? Hospital.renderActivity()
+                      : ""
                 : renderSettingsOverviewPanel()
         }
       </section>
@@ -17008,7 +17087,7 @@ function render({ scrollToTop = false } = {}) {
   document.body.classList.toggle("is-clinician", state.view === "clinician");
   document.body.classList.toggle(
     "is-dashboard",
-    state.view === "dashboard" || state.view === "teen-email-preview"
+    state.view === "dashboard" || state.view === "paper-entry" || state.view === "teen-email-preview"
   );
   document.body.classList.toggle("is-auth", isAuthView);
   document.body.classList.toggle("is-settings", state.view === "settings");
@@ -17024,6 +17103,13 @@ function render({ scrollToTop = false } = {}) {
     html = renderQuestionPreview();
   } else if (state.view === "settings") {
     html = renderSettings();
+  } else if (typeof Hospital !== "undefined" && Hospital.kioskResultsPending()) {
+    html = Hospital.renderKioskSaving();
+    if (!state.kioskFinishing) Hospital.finishKiosk();
+  } else if (state.view === "snapshot-kiosk") {
+    html = typeof Hospital !== "undefined" ? Hospital.renderSnapshotKiosk() : "";
+  } else if (state.view === "paper-entry") {
+    html = typeof Hospital !== "undefined" ? Hospital.renderPaperEntry() : renderDashboard();
   } else if (state.view === "teen-email-preview") {
     html = renderTeenEmailPreview();
   } else if (state.view === "dashboard") {
@@ -17152,6 +17238,7 @@ function render({ scrollToTop = false } = {}) {
     }
   }
 
+  if (typeof Hospital !== "undefined" && Hospital.syncChrome) Hospital.syncChrome();
   syncQuestionnaireChrome();
   syncPreviewBar();
   syncAccountChrome();
@@ -17420,7 +17507,11 @@ function bindEvents() {
       } else if (action === "open-dashboard") {
         if (isPlatformAdmin()) {
           saveSensoryDraft();
-          applyAdminPreview("therapist");
+          state.adminPreview = "admin";
+          state.view = "dashboard";
+          state.dashboardTab = "register";
+          state.dashboardNotice = null;
+          state.clinicianUnlocked = true;
           render({ scrollToTop: true });
           return;
         }
@@ -17699,6 +17790,11 @@ function bindEvents() {
 
     // Prefer attribute read for SVG nodes (more reliable than dataset in some browsers)
     const action = btn.getAttribute("data-action") || btn.dataset.action;
+
+    if (typeof Hospital !== "undefined" && Hospital.wantsAction(action)) {
+      await Hospital.handleAction(action, btn);
+      return;
+    }
 
     if (action && action.startsWith("test-lab-")) {
       if (typeof handleTestLabClick === "function") handleTestLabClick(action, btn);
@@ -18128,7 +18224,11 @@ function bindEvents() {
     if (action === "open-dashboard") {
       if (isPlatformAdmin()) {
         saveSensoryDraft();
-        applyAdminPreview("therapist");
+        state.adminPreview = "admin";
+        state.view = "dashboard";
+        state.dashboardTab = "register";
+        state.dashboardNotice = null;
+        state.clinicianUnlocked = true;
         render({ scrollToTop: true });
         return;
       }
@@ -18408,6 +18508,14 @@ function bindEvents() {
         viewMode: reportLength === REPORT_LENGTH.full ? RESULTS_ACCESS.full : RESULTS_ACCESS.basic,
         reportLength,
       });
+      const viewedPatient = patientAccountForAssessment(record);
+      if (viewedPatient && typeof Hospital !== "undefined") {
+        Hospital.recordActivity(
+          action === "download-assessment" ? "report.downloaded" : "report.viewed",
+          viewedPatient,
+          action === "download-assessment" ? "Report downloaded" : "Report viewed"
+        );
+      }
       render({ scrollToTop: true });
       if (action === "download-assessment") {
         const reportFile = btn.dataset.reportFile || "";
@@ -18659,7 +18767,14 @@ function bindEvents() {
     if (action === "settings-tab") {
       const tab = btn.dataset.tab;
       state.settingsTab =
-        tab === "settings" || tab === "users" || tab === "overview" || tab === "test-lab" ? tab : "overview";
+        tab === "settings" ||
+        tab === "users" ||
+        tab === "overview" ||
+        tab === "test-lab" ||
+        tab === "therapists" ||
+        tab === "activity"
+          ? tab
+          : "overview";
       state.settingsNotice = null;
       state.settingsError = null;
       render();
@@ -18825,6 +18940,11 @@ function bindEvents() {
     if (action === "download-report") {
       if (!adultHomeReportFileReady()) return;
       await downloadSensoryReportFile();
+      if (typeof Hospital !== "undefined" && state.viewingArchivedId) {
+        const record = getAssessmentById(state.viewingArchivedId);
+        const patient = patientAccountForAssessment(record);
+        if (patient) Hospital.recordActivity("report.downloaded", patient, "Report downloaded");
+      }
       return;
     }
 
@@ -18836,6 +18956,11 @@ function bindEvents() {
 
     if (action === "print") {
       await saveOrShareSensoryReport();
+      if (typeof Hospital !== "undefined" && state.viewingArchivedId) {
+        const record = getAssessmentById(state.viewingArchivedId);
+        const patient = patientAccountForAssessment(record);
+        if (patient) Hospital.recordActivity("report.downloaded", patient, "Report saved or printed");
+      }
     }
   });
 
@@ -19317,12 +19442,15 @@ function bindEvents() {
       if (typeof Auth === "undefined" || !Auth.createPatientAccount) return;
       const formData = new FormData(patientForm);
       state.patientForm = {
+        clientCode: String(formData.get("clientCode") || ""),
         firstName: String(formData.get("firstName") || ""),
         surname: String(formData.get("surname") || ""),
         email: String(formData.get("email") || ""),
+        emailKept: Boolean(String(formData.get("email") || "").trim()),
         alternateEmail: String(formData.get("alternateEmail") || ""),
         phone: String(formData.get("phone") || ""),
         age: String(formData.get("age") || ""),
+        category: String(formData.get("patient-category") || "hospital"),
         questionnaireType: String(formData.get("patient-questionnaire-type") || state.patientForm.questionnaireType || "adult-home"),
         reasonForReferral: String(formData.get("reasonForReferral") || ""),
       };
@@ -19334,7 +19462,7 @@ function bindEvents() {
         ...state.patientForm,
         createdByUserId: currentAuthUser()?.id || null,
         reportVisibility: visibility,
-        expiryDays: QUESTIONNAIRE_EXPIRY_DAYS,
+        expiryDays: typeof Auth.linkExpiryDays === "function" ? Auth.linkExpiryDays() : QUESTIONNAIRE_EXPIRY_DAYS,
       });
       state.patientFormBusy = false;
       if (!result.ok) {
@@ -19343,18 +19471,58 @@ function bindEvents() {
         return;
       }
       createAssignedAssessment(result.user);
-      state.createdPatient = patientCredentialsPayload(
-        result.user,
-        result.password,
-        buildAssignedPatientInviteUrl(result.user)
-      );
+      state.createdPatient = {
+        ...patientCredentialsPayload(result.user, "", buildAssignedPatientInviteUrl(result.user)),
+        clientCode: result.user.clientCode || "",
+        category: result.user.category || "private",
+        userId: result.user.id,
+      };
       state.dashboardTab = "create";
       state.patientSendStatus = null;
       state.patientSendError = null;
       state.clinicianCopyStatus = null;
-      state.dashboardNotice = `${assignedPatientFullName(result.user)} is added. Choose email, WhatsApp, or copy to send their link.`;
+      state.dashboardNotice = `${
+        result.user.category === "hospital" && result.user.clientCode
+          ? result.user.clientCode
+          : assignedPatientFullName(result.user)
+      } is added. Start in session, email a link, or show the QR code.`;
       resetPatientForm();
       render({ scrollToTop: true });
+      return;
+    }
+
+    const snapshotGroupForm = e.target.closest("[data-snapshot-group-form]");
+    if (snapshotGroupForm && typeof Hospital !== "undefined") {
+      e.preventDefault();
+      await Hospital.submitSnapshotGroup(snapshotGroupForm);
+      return;
+    }
+
+    const linkForm = e.target.closest("[data-link-form]");
+    if (linkForm && typeof Hospital !== "undefined") {
+      e.preventDefault();
+      await Hospital.submitLinkForm(linkForm);
+      return;
+    }
+
+    const accessForm = e.target.closest("[data-access-form]");
+    if (accessForm && typeof Hospital !== "undefined") {
+      e.preventDefault();
+      await Hospital.submitAccessForm(accessForm);
+      return;
+    }
+
+    const therapistForm = e.target.closest("[data-therapist-form]");
+    if (therapistForm && typeof Hospital !== "undefined") {
+      e.preventDefault();
+      await Hospital.submitTherapistForm(therapistForm);
+      return;
+    }
+
+    const paperForm = e.target.closest("[data-paper-form]");
+    if (paperForm && typeof Hospital !== "undefined") {
+      e.preventDefault();
+      await Hospital.submitPaper(paperForm, paperForm.getAttribute("data-patient-id"));
       return;
     }
 
@@ -19831,6 +19999,7 @@ async function bootApp() {
   }
 
   openCoupleMergeFromLocation();
+  if (typeof Hospital !== "undefined" && Hospital.resumeKiosk) Hospital.resumeKiosk();
   render();
   if (state._openSavedReportPreview) {
     delete state._openSavedReportPreview;

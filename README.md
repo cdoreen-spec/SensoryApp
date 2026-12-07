@@ -65,6 +65,21 @@ When someone finishes an **adult**, **teenager**, or **parent** sensory screenin
 
 Emails go out from Gmail through the practice server. Set `GMAIL_APP_PASSWORD` in `.env` (local) or Netlify. Optional: set `deliveryProvider: "web3forms"` with an access key, or `"none"` to turn emails off.
 
+## Hospital and private patients
+
+Cayley is the only admin. She signs in with the same email and `ADMIN_PASSWORD` as before. In **Admin → Therapists** she adds each occupational therapist with their own email and password. Only she can deactivate, remove, or reset those accounts.
+
+Hospital patients are stored under a **client code** (for example MHF-0142) instead of a name. Private patients are still added by name. A phone number stays optional.
+
+- **Private patients** are visible only to the admin.
+- **Hospital patients** are visible to the therapist who created them, and to any therapist the admin ticks under **Choose therapists**.
+
+A therapist can start the questionnaire on the facility device (**Start in session**). The screen shows only the questionnaire. **Hand the device back** locks it until a therapist signs in again. They can also email a link (the address is not saved unless **Keep this email on the record** is ticked), copy a link with a QR code, print a paper questionnaire, or type paper answers in afterwards.
+
+Links expire after `LINK_EXPIRY_DAYS` (default 7) and again when the questionnaire is finished. **Admin → Activity** lists who created a patient, sent a link, or opened or downloaded a report.
+
+After you pull this update on the server: copy any new lines from `.env.example` (email is unchanged if Gmail is already set; optional `LINK_EXPIRY_DAYS` and SMTP settings), then restart `node server/local-api.js`. Existing patients stay on the register as private patients, and Cayley’s sign-in stays the admin. No separate migration command is required.
+
 ## Therapist patient dashboard
 
 Completed screenings are also saved in **this browser** so you can reopen and print reports later.

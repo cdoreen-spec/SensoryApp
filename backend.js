@@ -12,6 +12,7 @@ const SSOT_PAYMENTS_KEY = "ssot-payments-v1";
 
 const SsotBackend = (() => {
   let applying = false;
+  let pushLocked = false;
   let pushTimer = null;
   let inFlight = null;
   let lastError = null;
@@ -230,7 +231,7 @@ const SsotBackend = (() => {
           const current = readJson(SSOT_ASSESSMENTS_KEY, { version: 1, items: [] });
           writeJson(SSOT_ASSESSMENTS_KEY, {
             version: 1,
-            items: mergeById(current.items || [], incoming),
+            items: replace ? incoming : mergeById(current.items || [], incoming),
           });
         }
       }
@@ -256,8 +257,16 @@ const SsotBackend = (() => {
             : snapshot.payments
         );
       }
-      if (snapshot.settings && replace) {
-        writeJson(SSOT_SETTINGS_KEY, snapshot.settings);
+      if (snapshot.settings && typeof snapshot.settings === "object") {
+        const current = readJson(SSOT_SETTINGS_KEY, {});
+        const next = { ...current, ...snapshot.settings };
+        if (replace && !Object.prototype.hasOwnProperty.call(snapshot.settings, "privacyRequests")) {
+          delete next.privacyRequests;
+        }
+        writeJson(SSOT_SETTINGS_KEY, next);
+      }
+      if (Array.isArray(snapshot.activityLog)) {
+        writeJson("ssot-activity-v1", snapshot.activityLog);
       }
       if (snapshot.token) {
         const role = snapshot.user?.role;
@@ -396,7 +405,72 @@ const SsotBackend = (() => {
   }
 
   function noteChanged() {
+    if (pushLocked) return;
     schedulePush();
+  }
+
+  function wipeLocalClinical() {
+    pushLocked = true;
+    clearTimeout(pushTimer);
+    applying = true;
+    try {
+      writeJson(SSOT_USERS_KEY, []);
+      writeJson(SSOT_ASSESSMENTS_KEY, { version: 1, items: [] });
+      writeJson(SSOT_COUPLE_KEY, { version: 1, sessions: {} });
+      clearSession();
+    } finally {
+      applying = false;
+      pushLocked = false;
+    }
+  }
+
+  async function practiceAction(action, fields = {}) {
+    const data = await request({
+      action,
+      sessionToken: getSessionToken(),
+      origin: publicAppUrl() || (typeof location !== "undefined" ? location.origin : ""),
+      ...fields,
+    });
+    if (data && (data.users || data.assessments || data.token)) applySnapshot(data);
+    if (Array.isArray(data?.activityLog)) writeJson("ssot-activity-v1", data.activityLog);
+    return data;
+  }
+
+  async function startInSession(patientId) {
+    pushLocked = true;
+    clearTimeout(pushTimer);
+    try {
+      const data = await request({
+        action: "startInSession",
+        sessionToken: getSessionToken(),
+        patientId,
+      });
+      applying = true;
+      try {
+        const users = Array.isArray(data.users) ? data.users : data.user ? [data.user] : [];
+        writeJson(SSOT_USERS_KEY, users);
+        const items = Array.isArray(data.assessments) ? data.assessments : data.assessments?.items || [];
+        writeJson(SSOT_ASSESSMENTS_KEY, { version: 1, items });
+        const sessions = data.coupleSessions?.sessions || {};
+        writeJson(SSOT_COUPLE_KEY, { version: 1, sessions });
+        setSessionToken(data.token, { persist: false });
+      } finally {
+        applying = false;
+      }
+      return data;
+    } finally {
+      pushLocked = false;
+    }
+  }
+
+  async function endInSession(finished) {
+    const token = getSessionToken();
+    if (!token) return { ok: false };
+    try {
+      return await request({ action: "endInSession", sessionToken: token, finished: Boolean(finished) });
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
   }
 
   async function sendEmail({
@@ -498,6 +572,10 @@ const SsotBackend = (() => {
     register,
     flush,
     noteChanged,
+    practiceAction,
+    startInSession,
+    endInSession,
+    wipeLocalClinical,
     sendEmail,
     requestPasswordReset,
     peekReset,

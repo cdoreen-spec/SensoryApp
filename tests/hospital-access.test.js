@@ -1,0 +1,325 @@
+const { describe, test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+const storePath = path.join(os.tmpdir(), `ssot-hospital-${process.pid}.json`);
+process.env.SSOT_STORE_PATH = storePath;
+process.env.GMAIL_APP_PASSWORD = "";
+process.env.SMTP_HOST = "";
+process.env.ADMIN_PASSWORD = "cayley-admin-pass";
+process.env.ADMIN_EMAIL = "soulfulsensoryot@gmail.com";
+process.env.ADMIN_NAME = "Cayley Alberts";
+process.env.LINK_EXPIRY_DAYS = "7";
+
+fs.writeFileSync(
+  storePath,
+  JSON.stringify({
+    users: [
+      {
+        id: "other-admin",
+        name: "Someone Else",
+        email: "other-admin@example.com",
+        role: "admin",
+        status: "active",
+        salt: "testsalt",
+        passwordHash: "scrypt:00",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "legacy-patient",
+        name: "Existing Patient",
+        firstName: "Existing",
+        surname: "Patient",
+        email: "existing@example.com",
+        role: "patient",
+        status: "active",
+        phone: "0820000000",
+        age: "34",
+        questionnaireType: "adult",
+        lifeContext: "home",
+        reasonForReferral: "Sleep",
+        inviteToken: "legacy-token",
+        salt: "testsalt",
+        passwordHash: "scrypt:00",
+        createdAt: "2026-02-01T00:00:00.000Z",
+      },
+    ],
+    assessments: { version: 1, items: [] },
+    sessions: {},
+  })
+);
+
+const { handleRequest } = require("../server/ssot-api");
+
+async function login(email, password) {
+  const result = await handleRequest({ action: "login", email, password });
+  assert.equal(result.status, 200, result.body.error);
+  return result.body;
+}
+
+describe("hospital access", { concurrency: 1 }, () => {
+test("Cayley stays the only admin and existing patients become private", async () => {
+  const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  assert.equal(admin.user.role, "admin");
+  const users = admin.users;
+  const cayley = users.find((user) => user.email === "soulfulsensoryot@gmail.com");
+  const other = users.find((user) => user.id === "other-admin");
+  const legacy = users.find((user) => user.id === "legacy-patient");
+  assert.equal(cayley.role, "admin");
+  assert.equal(other.role, "therapist");
+  assert.equal(legacy.category, "private");
+  assert.equal(legacy.emailKept, true);
+  assert.equal(legacy.email, "existing@example.com");
+  assert.equal(legacy.name, "Existing Patient");
+  assert.ok(!users.some((user) => user.passwordHash || user.salt));
+});
+
+test("only the admin can create a therapist, with a hashed password", async () => {
+  const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  const created = await handleRequest({
+    action: "createTherapist",
+    sessionToken: admin.token,
+    name: "Thandi Nkosi",
+    email: "thandi@example.com",
+    password: "therapist-secret",
+  });
+  assert.equal(created.status, 200, created.body.error);
+  assert.equal(created.body.password, "therapist-secret");
+  assert.equal(created.body.user.role, "therapist");
+  assert.equal(created.body.user.passwordHash, undefined);
+
+  const signup = await handleRequest({
+    action: "register",
+    name: "Self Signup",
+    email: "self@example.com",
+    password: "therapist-secret",
+    role: "therapist",
+  });
+  assert.equal(signup.status, 400);
+
+  const therapist = await login("thandi@example.com", "therapist-secret");
+  assert.equal(therapist.user.role, "therapist");
+  const denied = await handleRequest({
+    action: "createTherapist",
+    sessionToken: therapist.token,
+    name: "Another",
+    email: "another@example.com",
+    password: "therapist-secret",
+  });
+  assert.equal(denied.status, 403);
+
+  const store = JSON.parse(fs.readFileSync(storePath, "utf8"));
+  const saved = store.users.find((user) => user.email === "thandi@example.com");
+  assert.match(saved.passwordHash, /^scrypt:/);
+  assert.notEqual(saved.passwordHash, "therapist-secret");
+});
+
+test("therapists see only granted hospital patients and ones they created", async () => {
+  const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  const therapist = await login("thandi@example.com", "therapist-secret");
+
+  const pushed = await handleRequest({
+    action: "push",
+    sessionToken: admin.token,
+    users: [
+      {
+        id: "hospital-granted",
+        name: "MHF-0142",
+        clientCode: "MHF-0142",
+        category: "hospital",
+        role: "patient",
+        status: "active",
+        email: "",
+        emailKept: false,
+        questionnaireType: "adult",
+        lifeContext: "home",
+        grantedTherapistIds: [],
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-07T00:00:00.000Z",
+      },
+      {
+        id: "private-new",
+        name: "PRIV-1",
+        clientCode: "PRIV-1",
+        category: "private",
+        role: "patient",
+        status: "active",
+        emailKept: false,
+        questionnaireType: "teen",
+        lifeContext: "school",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-07T00:00:00.000Z",
+      },
+    ],
+    assessments: { version: 1, items: [] },
+  });
+  assert.equal(pushed.status, 200, pushed.body.error);
+
+  const access = await handleRequest({
+    action: "setPatientAccess",
+    sessionToken: admin.token,
+    patientId: "hospital-granted",
+    therapistIds: [therapist.user.id],
+  });
+  assert.equal(access.status, 200, access.body.error);
+
+  const own = await handleRequest({
+    action: "push",
+    sessionToken: therapist.token,
+    users: [
+      {
+        id: "hospital-own",
+        name: "MHF-0200",
+        clientCode: "MHF-0200",
+        category: "private",
+        role: "patient",
+        status: "active",
+        email: "secret@example.com",
+        emailKept: false,
+        questionnaireType: "parent",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ],
+  });
+  assert.equal(own.status, 200, own.body.error);
+  const visibleIds = own.body.users.filter((user) => user.role === "patient").map((user) => user.id).sort();
+  assert.deepEqual(visibleIds, ["hospital-granted", "hospital-own"]);
+  const created = own.body.users.find((user) => user.id === "hospital-own");
+  assert.equal(created.category, "hospital");
+  assert.equal(created.email, "");
+  assert.equal(own.body.users.some((user) => user.id === "legacy-patient" || user.id === "private-new"), false);
+
+  const sneak = await handleRequest({
+    action: "push",
+    sessionToken: therapist.token,
+    users: [
+      {
+        id: "legacy-patient",
+        role: "patient",
+        category: "hospital",
+        clientCode: "STOLEN",
+        email: "existing@example.com",
+        updatedAt: "2099-01-01T00:00:00.000Z",
+      },
+    ],
+  });
+  assert.equal(sneak.status, 200);
+  assert.equal(sneak.body.users.some((user) => user.id === "legacy-patient"), false);
+  const adminAgain = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  const legacy = adminAgain.users.find((user) => user.id === "legacy-patient");
+  assert.equal(legacy.category, "private");
+  assert.equal(legacy.clientCode, "");
+  assert.equal(legacy.email, "existing@example.com");
+  const privatePatient = adminAgain.users.find((user) => user.id === "private-new");
+  assert.equal(privatePatient.category, "private");
+  assert.equal(privatePatient.clientCode, "");
+  assert.equal(privatePatient.name, "PRIV-1");
+});
+
+test("email link is not stored unless asked, and the message has no health detail", async () => {
+  const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  const sent = await handleRequest({
+    action: "sendQuestionnaireLink",
+    sessionToken: admin.token,
+    patientId: "hospital-granted",
+    to: "ward@example.com",
+    keepEmail: false,
+    origin: "http://127.0.0.1:8787",
+  });
+  assert.equal(sent.status, 200, sent.body.error);
+  assert.equal(sent.body.emailed, false);
+  assert.match(sent.body.inviteUrl, /patient=/);
+  assert.equal(sent.body.user.email, "");
+  assert.equal(sent.body.user.emailKept, false);
+  const kept = await handleRequest({
+    action: "sendQuestionnaireLink",
+    sessionToken: admin.token,
+    patientId: "private-new",
+    to: "family@example.com",
+    keepEmail: true,
+    origin: "http://127.0.0.1:8787",
+  });
+  assert.equal(kept.status, 200, kept.body.error);
+  assert.equal(kept.body.user.email, "family@example.com");
+  assert.equal(kept.body.user.emailKept, true);
+  const log = kept.body.activityLog.map((entry) => `${entry.action} ${entry.detail}`).join("\n");
+  assert.match(log, /link.sent/);
+  assert.equal(log.includes("family@example.com"), false);
+  assert.equal(log.includes("ward@example.com"), false);
+  assert.equal(log.includes("Sleep"), false);
+});
+
+test("links expire after completion and therapists can be reset", async () => {
+  const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  const prepared = await handleRequest({
+    action: "prepareQuestionnaireLink",
+    sessionToken: admin.token,
+    patientId: "hospital-granted",
+    origin: "http://127.0.0.1:8787",
+  });
+  const token = new URL(prepared.body.inviteUrl).searchParams.get("patient");
+  const store = JSON.parse(fs.readFileSync(storePath, "utf8"));
+  const patient = store.users.find((user) => user.id === "hospital-granted");
+  patient.screeningCompletedAt = new Date().toISOString();
+  fs.writeFileSync(storePath, JSON.stringify(store));
+
+  const used = await handleRequest({ action: "loginWithInvite", inviteToken: token });
+  assert.notEqual(used.status, 200);
+  assert.equal(used.body.ok, false);
+
+  const therapist = await login("thandi@example.com", "therapist-secret");
+  const reset = await handleRequest({
+    action: "manageTherapist",
+    sessionToken: admin.token,
+    userId: therapist.user.id,
+    op: "reset",
+    password: "new-therapist-pass",
+  });
+  assert.equal(reset.status, 200, reset.body.error);
+  const again = await login("thandi@example.com", "new-therapist-pass");
+  assert.equal(again.user.email, "thandi@example.com");
+
+  const off = await handleRequest({
+    action: "manageTherapist",
+    sessionToken: admin.token,
+    userId: therapist.user.id,
+    op: "deactivate",
+  });
+  assert.equal(off.status, 200, off.body.error);
+  const blocked = await handleRequest({
+    action: "login",
+    email: "thandi@example.com",
+    password: "new-therapist-pass",
+  });
+  assert.equal(blocked.status, 403);
+});
+
+test("a group snapshot send does not store the addresses", async () => {
+  const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  const sent = await handleRequest({
+    action: "sendSnapshotGroup",
+    sessionToken: admin.token,
+    addresses: "one@example.com, two@example.com\nthree@example.com, two@example.com",
+    origin: "http://127.0.0.1:8787",
+  });
+  assert.equal(sent.body.total, 3);
+  assert.equal(sent.body.sent, 0);
+  const raw = fs.readFileSync(storePath, "utf8");
+  assert.equal(raw.includes("one@example.com"), false);
+  assert.equal(raw.includes("two@example.com"), false);
+  assert.equal(raw.includes("three@example.com"), false);
+  const empty = await handleRequest({
+    action: "sendSnapshotGroup",
+    sessionToken: admin.token,
+    addresses: "not-an-email",
+  });
+  assert.equal(empty.status, 400);
+});
+
+test.after(() => {
+  fs.rmSync(storePath, { force: true });
+});
+});

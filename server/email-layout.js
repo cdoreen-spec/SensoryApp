@@ -331,8 +331,58 @@ function signInCopy(options) {
   };
 }
 
+function questionnaireLinkCopy(options) {
+  const expires = options.expiresAt ? `The link expires on ${options.expiresAt}. ` : "";
+  return {
+    eyebrow: "Questionnaire",
+    title: "Your questionnaire",
+    hero: "A questionnaire is ready when you are",
+    bodyHtml: `
+      <p style="margin:0 0 16px;font-family:${FONTS.serif};font-size:22px;line-height:1.35;color:${COLORS.forest};">Hello,</p>
+      <p style="margin:0 0 16px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
+        Your occupational therapist at <strong>Soulful Sensory OT</strong> has invited you to complete a questionnaire when you have a quiet moment.
+      </p>
+      <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
+        ${escapeHtml(expires)}It stops working once the questionnaire is finished. There is nothing else you need to enter before you begin.
+      </p>
+      ${ctaButton(options.inviteUrl, "Open the questionnaire")}
+      <p style="margin:0 0 8px;font-family:${FONTS.sans};font-size:14px;line-height:1.6;color:${COLORS.muted};">
+        If the button does not work, copy this link into your browser:
+      </p>
+      <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:13px;line-height:1.5;color:${COLORS.button};word-break:break-all;">${escapeHtml(
+        options.inviteUrl || ""
+      )}</p>
+      <p style="margin:0;font-family:${FONTS.sans};font-size:16px;line-height:1.6;color:${COLORS.forest};">Kind regards,<br>Soulful Sensory OT</p>
+    `,
+  };
+}
+
+function snapshotInviteCopy(options) {
+  return {
+    eyebrow: "Snapshot",
+    title: "A short snapshot for you",
+    hero: "A two-minute snapshot is ready when you are",
+    bodyHtml: `
+      <p style="margin:0 0 16px;font-family:${FONTS.serif};font-size:22px;line-height:1.35;color:${COLORS.forest};">Hello,</p>
+      <p style="margin:0 0 16px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
+        Your occupational therapist at <strong>Soulful Sensory OT</strong> has invited you to take a short snapshot. It takes about two minutes, and nothing you enter is stored.
+      </p>
+      ${ctaButton(options.inviteUrl, "Open the snapshot")}
+      <p style="margin:0 0 8px;font-family:${FONTS.sans};font-size:14px;line-height:1.6;color:${COLORS.muted};">
+        If the button does not work, copy this link into your browser:
+      </p>
+      <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:13px;line-height:1.5;color:${COLORS.button};word-break:break-all;">${escapeHtml(
+        options.inviteUrl || ""
+      )}</p>
+      <p style="margin:0;font-family:${FONTS.sans};font-size:16px;line-height:1.6;color:${COLORS.forest};">Kind regards,<br>Soulful Sensory OT</p>
+    `,
+  };
+}
+
 function contentFor(options) {
   const kind = String(options.kind || "").toLowerCase();
+  if (kind === "snapshot-invite") return snapshotInviteCopy(options);
+  if (kind === "questionnaire-link") return questionnaireLinkCopy(options);
   if (kind === "invite") return inviteCopy(options);
   if (kind === "password-reset") return resetCopy(options);
   if (kind === "sign-in-link") return signInCopy(options);
