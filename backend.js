@@ -325,11 +325,12 @@ const SsotBackend = (() => {
     return { ok: true, user: data.user };
   }
 
-  async function login(email, password) {
+  async function login(email, password, inviteToken) {
     const data = await request({
       action: "login",
       email,
       password,
+      inviteToken: inviteToken || "",
       localSnapshot: localSnapshot(),
     });
     if (!data.ok) return data;
@@ -405,6 +406,8 @@ const SsotBackend = (() => {
     name,
     kind,
     inviteUrl,
+    partnerUrlA,
+    partnerUrlB,
     resetUrl,
     questionnaireType,
     expiresAt,
@@ -435,6 +438,8 @@ const SsotBackend = (() => {
       message,
       name,
       inviteUrl,
+      partnerUrlA,
+      partnerUrlB,
       resetUrl,
       questionnaireType,
       expiresAt,

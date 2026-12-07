@@ -22,6 +22,21 @@ const COPY = {
     scaleLow: "Low",
     scaleMid: "Medium",
     scaleHigh: "High",
+    trailLabel: "Overall",
+    trail: {
+      observer: {
+        name: "Sensory Observer",
+        meaning: "Notices sensory input quickly. A busy day can feel like too much.",
+      },
+      adaptor: {
+        name: "Sensory Adaptor",
+        meaning: "Sits in the middle, and shifts between wanting more input and needing less.",
+      },
+      explorer: {
+        name: "Sensory Explorer",
+        meaning: "Handles a lot of sensory input, and often looks for more to feel switched on.",
+      },
+    },
     crowds: "Crowds",
     respondent: { adult: "Adult", teen: "Teen", parent: "Parent", couple: "Couple" },
     context: { work: "Work", home: "Home", school: "School", homeSchool: "Home & school" },
@@ -40,6 +55,21 @@ const COPY = {
     scaleLow: "Laag",
     scaleMid: "Medium",
     scaleHigh: "Hoog",
+    trailLabel: "Algeheel",
+    trail: {
+      observer: {
+        name: "Sensoriese Waarnemer",
+        meaning: "Merk sensoriese insette vinnig op. ’n Besige dag kan te veel voel.",
+      },
+      adaptor: {
+        name: "Sensoriese Aanpasser",
+        meaning: "Sit in die middel, en skuif tussen meer insette en minder.",
+      },
+      explorer: {
+        name: "Sensoriese Verkenner",
+        meaning: "Hanteer baie sensoriese insette, en soek dikwels meer om wakker te voel.",
+      },
+    },
     crowds: "Skares",
     respondent: { adult: "Volwassene", teen: "Tiener", parent: "Ouer", couple: "Egpaar" },
     context: { work: "Werk", home: "Huis", school: "Skool", homeSchool: "Huis en skool" },
@@ -169,6 +199,9 @@ function pageFromRecord(record) {
     : "adult";
   const domains = scoring.getSensoryDomains(language, respondent);
   const scores = scoring.scoreAllDomains(answers, domains, language, respondent);
+  const overall = scoring.scoreOverall(scores, language, respondent);
+  const trailId = overall.profile === "sensitive" ? "observer" : overall.profile === "seeking" ? "explorer" : "adaptor";
+  const trailCopy = copy.trail[trailId];
   const labels = scoring.getProfileLabels(language, respondent);
   const findings = scoring.getSpecificSensoryFindings(answers, language, respondent);
   const senses = Array.from(scores).map((score) => {
@@ -212,6 +245,7 @@ function pageFromRecord(record) {
     date: formatDate(record.completedAt),
     saturday: clip(record.idealSaturday, 4000),
     senses,
+    trail: { id: trailId, name: trailCopy.name, meaning: trailCopy.meaning },
     groups,
     language,
   };
@@ -393,6 +427,7 @@ function sheetHtml(page) {
         <p class="legend"><i class="swatch swatch--low"></i>${escapeHtml(copy.scaleLow)}<i class="swatch swatch--medium"></i>${escapeHtml(copy.scaleMid)}<i class="swatch swatch--high"></i>${escapeHtml(copy.scaleHigh)}</p>
       </div>
       <div class="senses">${page.senses.map(senseCard).join("")}</div>
+      <p class="trail trail--${page.trail.id}"><em>${escapeHtml(copy.trailLabel)}</em><b>${escapeHtml(page.trail.name)}</b><span>${escapeHtml(page.trail.meaning)}</span></p>
     </section>
     ${ornament("mountains")}
     <section class="block saturday">
@@ -526,6 +561,39 @@ function renderTherapistSummaryHtml(pages) {
     .legend .swatch:first-child { margin-left: 0; }
     .senses, .groups { display: grid; gap: 6px 8px; }
     .senses { grid-template-columns: 1fr 1fr; }
+    .trail {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      margin: 8px 0 0;
+      padding: 6px 10px;
+      background: #f6f3ec;
+      border-radius: 8px;
+      border-left: 3px solid #7b9e72;
+    }
+    .trail--observer { border-left-color: #6d8f9e; }
+    .trail--explorer { border-left-color: #c4a36a; }
+    .trail em {
+      flex: none;
+      font-style: normal;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #5c675e;
+    }
+    .trail b {
+      flex: none;
+      font-family: "Libre Baskerville", Georgia, "Times New Roman", serif;
+      font-size: 13px;
+      font-weight: 400;
+      color: #244b38;
+    }
+    .trail span {
+      color: #3d4a40;
+      font-size: 12px;
+      line-height: 1.35;
+    }
     .groups { grid-template-columns: 1fr 1fr; gap: 22px 26px; }
     .sense, .group { break-inside: avoid; }
     .sense {
@@ -691,17 +759,6 @@ function renderTherapistSummaryHtml(pages) {
       color: #5c675e;
     }
     .foot p { margin: 0; }
-    .print {
-      display: block;
-      margin: 0 auto 14px;
-      padding: 8px 16px;
-      border: 0;
-      border-radius: 999px;
-      background: #244b38;
-      color: #fff;
-      font: 600 14px/1 "Source Sans 3", "Segoe UI", Helvetica, Arial, sans-serif;
-      cursor: pointer;
-    }
     @media screen {
       body { padding: 28px 16px 48px; }
       .sheet {
@@ -716,7 +773,6 @@ function renderTherapistSummaryHtml(pages) {
     }
     @media print {
       html, body { width: 210mm; height: 297mm; margin: 0; padding: 0; background: #fff; overflow: hidden; }
-      .print { display: none !important; }
       .sheet {
         box-shadow: none;
         width: 210mm;
@@ -728,7 +784,6 @@ function renderTherapistSummaryHtml(pages) {
   </style>
 </head>
 <body>
-<button class="print" type="button" onclick="print()">Print A4</button>
 ${list.map(sheetHtml).join("\n")}
 </body>
 </html>`;
