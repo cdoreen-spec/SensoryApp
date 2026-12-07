@@ -158,6 +158,8 @@ function publicUser(user) {
     expiresAt: user.expiresAt || null,
     inviteToken: user.inviteToken || "",
     createdByUserId: user.createdByUserId || null,
+    createdByName: user.createdByName || "",
+    createdByEmail: user.createdByEmail || "",
     assessmentId: user.assessmentId || null,
     reportVisibility: user.reportVisibility || "",
     screeningCompletedAt: user.screeningCompletedAt || null,

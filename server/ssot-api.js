@@ -25,10 +25,17 @@ const RESET_TTL_MS = 24 * 60 * 60 * 1000;
 const DATA_DIR = path.join(__dirname, "..", "data");
 const FILE_STORE_PATH = process.env.SSOT_STORE_PATH || path.join(DATA_DIR, "store.json");
 
+const PRACTICE_NOTIFY_EMAIL = "soulfulsensoryot@gmail.com";
+const PRACTICE_NOTICE_RETRY_MS = 21 * 24 * 60 * 60 * 1000;
+
 function clinicianEmail() {
   return normalizeEmail(
-    process.env.CLINICIAN_EMAIL || process.env.GMAIL_USER || "soulfulsensoryot@gmail.com"
+    process.env.CLINICIAN_EMAIL || process.env.GMAIL_USER || PRACTICE_NOTIFY_EMAIL
   );
+}
+
+function practiceNotifyEmail() {
+  return PRACTICE_NOTIFY_EMAIL;
 }
 
 function normalizeEmail(email) {
@@ -428,6 +435,45 @@ function staffSnapshot(state) {
   };
 }
 
+function withCreatorName(state, user) {
+  if (!user) return user;
+  const therapist = (state.users || []).find((entry) => entry.id && entry.id === user.createdByUserId);
+  if (!therapist) return user;
+  return {
+    ...user,
+    createdByName: therapist.name || user.createdByName || "",
+    createdByEmail: therapist.email || user.createdByEmail || "",
+  };
+}
+
+function therapistCredit(state, item) {
+  const users = state?.users || [];
+  const patient = users.find((user) => user && item?.patientUserId && user.id === item.patientUserId);
+  const therapistId = patient?.createdByUserId || item?.createdByUserId || "";
+  const therapist = users.find((user) => user && therapistId && user.id === therapistId);
+  const name = String(therapist?.name || patient?.createdByName || item?.therapistName || "").trim();
+  const email = normalizeEmail(therapist?.email || patient?.createdByEmail || "");
+  if (name && email) return `${name} · ${email}`;
+  return name || email;
+}
+
+function isSensoryRespondent(respondent) {
+  const value = String(respondent || "");
+  if (!value) return true;
+  return value === "adult" || value === "teen" || value === "parent";
+}
+
+function needsPracticeCompletionNotice(previous, item, now = Date.now()) {
+  if (!isCompleteAssessment(item) || !isSensoryRespondent(item?.respondent)) return false;
+  if (item.respondent === "couple") return false;
+  if (item.reportEmailedAt || item.practiceNotifiedAt) return false;
+  if (!previous || !isCompleteAssessment(previous)) return true;
+  if (previous.reportEmailedAt || previous.practiceNotifiedAt) return false;
+  const completedAt = Date.parse(item.completedAt || "") || 0;
+  if (!completedAt) return false;
+  return now - completedAt <= PRACTICE_NOTICE_RETRY_MS;
+}
+
 function patientSnapshot(state, user) {
   const items = (state.assessments.items || []).filter(
     (item) => item.patientUserId === user.id || item.id === user.assessmentId
@@ -439,7 +485,7 @@ function patientSnapshot(state, user) {
     }
   }
   return {
-    users: [user],
+    users: [withCreatorName(state, user)],
     assessments: { version: 1, items },
     coupleSessions: { version: 1, sessions },
     payments: { version: 1, currency: state.payments.currency, items: [] },
@@ -675,21 +721,24 @@ function rewriteReportSections(sections, origin) {
   });
 }
 
-function completionReport(item, origin) {
+function completionReport(item, origin, state) {
   const summary = item.summary || {};
   const demo = item.demographics || {};
   const name = summary.patientName || summary.completerName || demo.name || "Patient";
   const reportUrl = buildServerReportUrl(item?.id, origin);
+  const therapist = therapistCredit(state, item);
   const intro = reportUrl
     ? "A sensory questionnaire has been completed. Open the link in this email to view this report."
     : "A sensory questionnaire has been completed. This notice does not include scores. Open the patient register for the full profile.";
+  const rows = [
+    ["Name", name],
+    ["Questionnaire", [item.respondent, item.lifeContext].filter(Boolean).join(" · ") || "Sensory screening"],
+  ];
+  if (therapist) rows.push(["Therapist", therapist]);
   const sections = [
     {
       heading: "Completion notice",
-      rows: [
-        ["Name", name],
-        ["Questionnaire", [item.respondent, item.lifeContext].filter(Boolean).join(" · ") || "Sensory screening"],
-      ],
+      rows,
     },
   ];
   if (reportUrl) {
@@ -700,7 +749,9 @@ function completionReport(item, origin) {
     subject: `Completed: ${name} — Sensory screening`,
     intro,
     reportUrl,
-    message: [intro, reportUrl ? `View this report: ${reportUrl}` : ""].filter(Boolean).join("\n\n"),
+    message: [intro, therapist ? `Therapist: ${therapist}` : "", reportUrl ? `View this report: ${reportUrl}` : ""]
+      .filter(Boolean)
+      .join("\n\n"),
     sections,
   };
 }
@@ -763,18 +814,24 @@ async function emailCombinedCoupleReports(state, origin) {
         return `${label}: ${url}`;
       })
       .filter(Boolean);
+    const therapist = therapistCredit(state, { patientUserId: session.patientUserId });
     const intro =
       "Both partners have finished. A one-page summary of each partner’s sensory scores is attached. Each link opens that partner’s saved report.";
+    const noticeRows = [
+      ["Partner 1", nameA],
+      ["Partner 2", nameB],
+    ];
+    if (therapist) noticeRows.push(["Therapist", therapist]);
     try {
       await sendGmail({
-        to: clinicianEmail(),
+        to: practiceNotifyEmail(),
         subject: `Completed: ${nameA} & ${nameB} — Combined couple sensory report`,
-        message: [intro, ...links].filter(Boolean).join("\n"),
+        message: [intro, therapist ? `Therapist: ${therapist}` : "", ...links].filter(Boolean).join("\n"),
         name: `${nameA} & ${nameB}`,
         kind: "report",
         intro,
         sections: [
-          { heading: "Completion notice", rows: [["Partner 1", nameA], ["Partner 2", nameB]] },
+          { heading: "Completion notice", rows: noticeRows },
           links.length ? { heading: "View these reports", text: links.join("\n") } : null,
         ].filter(Boolean),
         reportUrl: reportUrlFor(origin, records[0]?.id),
@@ -788,18 +845,15 @@ async function emailCombinedCoupleReports(state, origin) {
   }
 }
 
-async function emailNewlyCompleted(beforeItems, items, origin) {
+async function emailNewlyCompleted(beforeItems, items, origin, state) {
   const before = new Map((beforeItems || []).filter((item) => item?.id).map((item) => [item.id, item]));
   for (const item of items || []) {
-    if (!isCompleteAssessment(item) || item.reportEmailedAt) continue;
-    // Couple results are emailed once, as the combined report, when both partners are saved.
-    if (item.respondent === "couple") continue;
     const previous = before.get(item.id);
-    if (previous && isCompleteAssessment(previous)) continue;
-    const report = completionReport(item, origin);
+    if (!needsPracticeCompletionNotice(previous, item)) continue;
+    const report = completionReport(item, origin, state);
     try {
       await sendGmail({
-        to: clinicianEmail(),
+        to: practiceNotifyEmail(),
         subject: report.subject,
         message: report.message,
         name: report.name,
@@ -809,8 +863,10 @@ async function emailNewlyCompleted(beforeItems, items, origin) {
         reportUrl: report.reportUrl,
         summaryRecords: [item],
       });
-      item.reportEmailedAt = new Date().toISOString();
-      console.log(`Report emailed to ${clinicianEmail()} for ${report.name}`);
+      const sentAt = new Date().toISOString();
+      item.reportEmailedAt = sentAt;
+      item.practiceNotifiedAt = sentAt;
+      console.log(`Report emailed to ${practiceNotifyEmail()} for ${report.name}`);
     } catch (err) {
       console.error(`Report email failed for ${report.name}: ${err.message}`);
     }
@@ -871,7 +927,7 @@ async function handleLogin(state, body, origin) {
   const beforeAssessments = [...(state.assessments.items || [])];
   if (isStaff(user) && body.localSnapshot) {
     mergeSnapshot(state, body.localSnapshot);
-    await emailNewlyCompleted(beforeAssessments, state.assessments.items, origin);
+    await emailNewlyCompleted(beforeAssessments, state.assessments.items, origin, state);
     await emailCombinedCoupleReports(state, origin);
   }
   user.lastLoginAt = new Date().toISOString();
@@ -999,7 +1055,7 @@ async function handlePush(state, body, origin) {
   const beforeAssessments = [...(state.assessments.items || [])];
   if (isStaff(user)) {
     mergeSnapshot(state, body);
-    await emailNewlyCompleted(beforeAssessments, state.assessments.items, origin);
+    await emailNewlyCompleted(beforeAssessments, state.assessments.items, origin, state);
     await emailCombinedCoupleReports(state, origin);
     await saveState(state);
     return json(200, { ok: true, ...staffSnapshot(state) });
@@ -1034,7 +1090,7 @@ async function handlePush(state, body, origin) {
     }
     state.coupleSessions.sessions = mergeCoupleSessions(state.coupleSessions.sessions, allowedSessions);
   }
-  await emailNewlyCompleted(beforeAssessments, state.assessments.items, origin);
+  await emailNewlyCompleted(beforeAssessments, state.assessments.items, origin, state);
   await emailCombinedCoupleReports(state, origin);
   await saveState(state);
   return json(200, { ok: true, ...patientSnapshot(state, user) });
@@ -1055,6 +1111,7 @@ function summaryRecordsForEmail(state, body) {
 async function handleSendEmail(state, body, origin) {
   const to = normalizeEmail(body.to);
   const clinician = clinicianEmail();
+  const practice = practiceNotifyEmail();
   const sessionUser = getSessionUser(state, body.sessionToken);
   const inviteUser = String(body.inviteToken || "").trim()
     ? state.users.find((entry) => entry.inviteToken === String(body.inviteToken).trim())
@@ -1062,7 +1119,7 @@ async function handleSendEmail(state, body, origin) {
 
   let allowed = false;
   if (sessionUser && isStaff(sessionUser)) allowed = true;
-  else if (to === clinician && (body.kind === "report" || (sessionUser && sessionUser.role === ROLES.patient) || inviteUser)) {
+  else if ((to === clinician || to === practice) && (body.kind === "report" || (sessionUser && sessionUser.role === ROLES.patient) || inviteUser)) {
     allowed = true;
   }
   else if (body.kind === "password-reset" || body.kind === "sign-in-link") {
@@ -1419,5 +1476,8 @@ module.exports = {
   netlifyHandler,
   previewEmailHtml,
   mergeUsers,
+  practiceNotifyEmail,
+  therapistCredit,
+  needsPracticeCompletionNotice,
 };
 
