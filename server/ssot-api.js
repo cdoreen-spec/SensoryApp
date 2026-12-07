@@ -20,6 +20,7 @@ const STATUS = Object.freeze({
 const { buildEmailHtml, emailAttachments } = require("./email-layout");
 const { therapistSummaryAttachment } = require("./therapist-summary");
 const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const STAFF_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 const RESET_TTL_MS = 24 * 60 * 60 * 1000;
 const DATA_DIR = path.join(__dirname, "..", "data");
 const FILE_STORE_PATH = process.env.SSOT_STORE_PATH || path.join(DATA_DIR, "store.json");
@@ -472,7 +473,12 @@ function issueSession(state, user) {
     userId: user.id,
     role: user.role,
     createdAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString(),
+    expiresAt: new Date(
+      Date.now() +
+        (user.role === ROLES.admin || user.role === ROLES.therapist
+          ? STAFF_SESSION_TTL_MS
+          : SESSION_TTL_MS)
+    ).toISOString(),
   };
   return token;
 }

@@ -1226,9 +1226,8 @@ async function handleSendPatientInviteEmail(details, { fromDashboard = false, fr
 
 function openCreatePatientView() {
   if (typeof Auth === "undefined" || !Auth.canAccessClinicianTools()) {
+    openTherapistLogin();
     state.authError = "Sign in as a therapist to create a patient account.";
-    state.view = "login";
-    resetAuthForm("therapist");
     return;
   }
   state.view = "dashboard";
@@ -3658,9 +3657,7 @@ function reconnectStaffServerSession() {
   if (typeof Auth === "undefined" || !Auth.canAccessClinicianTools()) return;
   Auth.logoutUser();
   state.clinicianUnlocked = false;
-  state.view = "login";
-  state.authMode = "login";
-  state.authError = null;
+  openTherapistLogin();
   state.authNotice = "Sign in again so patient accounts are saved for the emailed questionnaire link.";
 }
 
@@ -4485,8 +4482,7 @@ function openReportFromEmailLink() {
   const id = String(state.pendingReportId || "").trim();
   if (!id) return false;
   if (typeof Auth === "undefined" || !Auth.canAccessClinicianTools()) {
-    state.view = "login";
-    state.authMode = "login";
+    openTherapistLogin();
     state.authNotice = "Sign in to view this completed report.";
     return false;
   }
@@ -5674,13 +5670,10 @@ function renderClinicianGate() {
         <p class="clinician__eyebrow">Clinician access</p>
         <h1 id="clinician-heading" class="clinician__title">Sign in to continue</h1>
         <p class="clinician__lead">
-          The patient register stays behind your therapist or admin sign-in. A PIN does not open it.
+          Enter your password. Your therapist account is already filled in. A PIN does not open the patient register.
         </p>
-        <div class="clinician__actions">
-          <button type="button" class="btn btn-primary" data-action="open-login">Sign in</button>
-          <button type="button" class="btn btn-secondary" data-action="open-signin-link">Email me a sign-in link</button>
-          <button type="button" class="btn btn-secondary" data-action="back-home">Back to home</button>
-        </div>
+        ${renderAuthMessages()}
+        ${renderTherapistPasswordForm()}
       </section>
     </div>
   `;
@@ -5712,13 +5705,10 @@ function renderClinicianShare() {
         <p class="clinician__eyebrow">Clinician tools</p>
         <h1 id="clinician-heading" class="clinician__title">Therapist sign-in needed</h1>
         <p class="clinician__lead">
-          To create a patient account, sign in as a therapist or admin. The clinician PIN still unlocks the patient register on this device.
+          Enter your password to create a patient account. Your therapist account is already filled in.
         </p>
-        <div class="clinician__actions">
-          <button type="button" class="btn btn-primary" data-action="open-login">Sign in as therapist</button>
-          <button type="button" class="btn btn-secondary" data-action="open-dashboard">Patient dashboard</button>
-          <button type="button" class="btn btn-secondary" data-action="back-home">Back to home</button>
-        </div>
+        ${renderAuthMessages()}
+        ${renderTherapistPasswordForm()}
       </section>
     </div>
   `;
@@ -5966,13 +5956,10 @@ function renderDashboardGate() {
         <p class="clinician__eyebrow">Therapist access</p>
         <h1 id="dashboard-gate-heading" class="clinician__title">Patient dashboard</h1>
         <p class="clinician__lead">
-          Sign in as admin or therapist to see screenings. The register is not opened with a PIN.
+          Enter your password to see screenings. Your therapist account is already filled in. The register is not opened with a PIN.
         </p>
-        <div class="clinician__actions">
-          <button type="button" class="btn btn-primary" data-action="open-login">Sign in</button>
-          <button type="button" class="btn btn-secondary" data-action="open-signin-link">Email me a sign-in link</button>
-          <button type="button" class="btn btn-secondary" data-action="back-home">Back to home</button>
-        </div>
+        ${renderAuthMessages()}
+        ${renderTherapistPasswordForm()}
       </section>
     </div>
   `;
@@ -6288,9 +6275,8 @@ function renderDashboard() {
               : `<section class="dashboard__panel patient-create">
                   <h2 class="dashboard__panel-title">Sign in to add a patient</h2>
                   <p class="prefs-lead">Patient accounts can only be created by a signed-in therapist or admin.</p>
-                  <div class="clinician__actions">
-                    <button type="button" class="btn btn-primary" data-action="open-login">Sign in as therapist</button>
-                  </div>
+                  ${renderAuthMessages()}
+                  ${renderTherapistPasswordForm({ backAction: "dashboard-tab", backLabel: "Back to register", backTab: "register" })}
                 </section>`
             : `
       <div class="dashboard__stats" role="list">
@@ -6394,7 +6380,7 @@ function currentAuthUser() {
 function resetAuthForm(role = "patient") {
   state.authForm = {
     name: "",
-    email: "",
+    email: role === "therapist" ? getClinicianEmail() : "",
     password: "",
     confirmPassword: "",
     phone: "",
@@ -6403,6 +6389,60 @@ function resetAuthForm(role = "patient") {
   state.authError = null;
   state.authNotice = null;
   state.authBusy = false;
+}
+
+function openTherapistLogin() {
+  resetAuthForm("therapist");
+  state.view = "login";
+  state.authMode = "login";
+  clearAuthResetParams();
+}
+
+function renderAuthMessages() {
+  return `
+    ${
+      state.authError
+        ? `<p class="error-banner" role="alert">${escapeHtml(state.authError)}</p>`
+        : ""
+    }
+    ${
+      state.authNotice
+        ? `<p class="auth__notice" role="status">${escapeHtml(state.authNotice)}</p>`
+        : ""
+    }
+  `;
+}
+
+function renderTherapistPasswordForm({
+  backAction = "back-home",
+  backLabel = "Back to home",
+  backTab = "",
+} = {}) {
+  const email = getClinicianEmail();
+  const password = state.authForm.role === "therapist" ? state.authForm.password : "";
+  const tabAttr = backTab ? ` data-tab="${escapeHtml(backTab)}"` : "";
+  return `
+    <form class="auth__form" data-auth-form="therapist-login">
+      <label class="auth__field">
+        <span>Account</span>
+        <input type="email" name="email" autocomplete="username" readonly tabindex="-1" value="${escapeHtml(email)}" />
+      </label>
+      <label class="auth__field">
+        <span>Password</span>
+        <input type="password" name="password" autocomplete="current-password" required autofocus value="${escapeHtml(password)}" />
+      </label>
+      <div class="auth__actions">
+        <button type="submit" class="btn btn-primary" ${state.authBusy ? "disabled" : ""}>
+          ${state.authBusy ? "Signing in…" : "Sign in"}
+        </button>
+        <button type="button" class="btn btn-secondary" data-action="${escapeHtml(backAction)}"${tabAttr}>${escapeHtml(backLabel)}</button>
+      </div>
+    </form>
+    <p class="auth__switch">
+      <button type="button" class="auth__text-btn" data-action="forgot-therapist-password">Forgot your password?</button>
+    </p>
+    <p class="auth__hint">This browser keeps you signed in for 2 hours. Patient questionnaire sign-in is unchanged.</p>
+  `;
 }
 
 function clearAuthResetParams() {
@@ -6628,6 +6668,14 @@ function renderAuthShell({ eyebrow, title, lead, body, footer = "" }) {
 function renderLogin() {
   const form = state.authForm;
   const invite = isPatientInvite();
+  if (!invite && form.role === "therapist") {
+    return renderAuthShell({
+      eyebrow: "Therapist account",
+      title: "Sign in",
+      lead: "Your account email is already filled in. Enter your password.",
+      body: renderTherapistPasswordForm(),
+    });
+  }
   return renderAuthShell({
     eyebrow: invite ? "Patient invite" : "Account",
     title: "Sign in",
@@ -6660,12 +6708,12 @@ function renderLogin() {
       ? `<p class="auth__switch">Your therapist creates your account. If you do not have a password yet, ask them to send your sign-in details.</p>`
       : `
       <p class="auth__switch">
-        <button type="button" class="auth__text-btn" data-action="open-signin-link">Email me a sign-in link</button>
-      </p>
-      <p class="auth__switch">
         <button type="button" class="auth__text-btn" data-action="open-forgot">Forgot your password?</button>
       </p>
-      <p class="auth__hint">The sign-in link opens your therapist account from your email. This browser keeps that sign-in for 14 days.</p>
+      <p class="auth__switch">
+        <button type="button" class="auth__text-btn" data-action="open-therapist-login">Therapist sign in</button>
+      </p>
+      <p class="auth__hint">Patients use the email and password from their questionnaire. Therapist sign-in uses the practice account password.</p>
       ${
         getLiveSettings().allowTherapistSignup !== false
           ? `<p class="auth__switch">
@@ -6693,7 +6741,7 @@ function renderSignInLink() {
     return renderAuthShell({
       eyebrow: "Therapist account",
       title: "Your sign-in link",
-      lead: "Open this link to sign in. It works once and expires in 24 hours. This browser then stays signed in for 14 days.",
+      lead: "Open this link to sign in. It works once and expires in 24 hours. This browser then stays signed in for 2 hours.",
       body: `
         <p class="auth__link-box">
           <a href="${escapeHtml(link)}">${escapeHtml(link)}</a>
@@ -6730,6 +6778,29 @@ function renderSignInLink() {
 
 function renderForgotPassword() {
   const form = state.authForm;
+  if (form.role === "therapist" && !isPatientInvite()) {
+    const email = getClinicianEmail();
+    return renderAuthShell({
+      eyebrow: "Therapist account",
+      title: "Forgot password",
+      lead: "We will email a link to this account so you can choose a new password. The link expires in 24 hours.",
+      body: `
+        <form class="auth__form" data-auth-form="forgot">
+          <label class="auth__field">
+            <span>Account</span>
+            <input type="email" name="email" autocomplete="username" readonly tabindex="-1" value="${escapeHtml(email)}" />
+          </label>
+          <div class="auth__actions">
+            <button type="submit" class="btn btn-primary" ${state.authBusy ? "disabled" : ""}>
+              ${state.authBusy ? "Sending…" : "Email reset link"}
+            </button>
+            <button type="button" class="btn btn-secondary" data-action="open-therapist-login">Back to sign in</button>
+          </div>
+        </form>
+      `,
+      footer: `<p class="auth__hint">The reset email is sent to ${escapeHtml(email)}.</p>`,
+    });
+  }
   return renderAuthShell({
     eyebrow: "Account",
     title: "Forgot password",
@@ -16796,9 +16867,16 @@ function bindEvents() {
           render({ scrollToTop: true });
           return;
         }
-        resetAuthForm(state.authForm.role || "patient");
+        resetAuthForm("patient");
         state.view = "login";
         clearAuthResetParams();
+        render({ scrollToTop: true });
+      } else if (action === "open-therapist-login") {
+        openTherapistLogin();
+        render({ scrollToTop: true });
+      } else if (action === "forgot-therapist-password") {
+        resetAuthForm("therapist");
+        state.view = "forgot";
         render({ scrollToTop: true });
       } else if (action === "open-signup") {
         resetAuthForm("patient");
@@ -16833,8 +16911,8 @@ function bindEvents() {
         }
         const user = currentAuthUser();
         if (!user || user.role !== "admin") {
+          openTherapistLogin();
           state.authError = "Admin access required.";
-          state.view = "login";
         } else {
           state.view = "settings";
           state.settingsTab = "overview";
@@ -17459,10 +17537,23 @@ function bindEvents() {
         render({ scrollToTop: true });
         return;
       }
-      resetAuthForm(state.authForm.role || "patient");
+      resetAuthForm("patient");
       state.view = "login";
       state.authMode = "login";
       clearAuthResetParams();
+      render({ scrollToTop: true });
+      return;
+    }
+
+    if (action === "open-therapist-login") {
+      openTherapistLogin();
+      render({ scrollToTop: true });
+      return;
+    }
+
+    if (action === "forgot-therapist-password") {
+      resetAuthForm("therapist");
+      state.view = "forgot";
       render({ scrollToTop: true });
       return;
     }
@@ -17517,8 +17608,8 @@ function bindEvents() {
       }
       const user = currentAuthUser();
       if (!user || user.role !== "admin") {
+        openTherapistLogin();
         state.authError = "Admin access required.";
-        state.view = "login";
       } else {
         state.view = "settings";
         state.settingsTab = "overview";
@@ -18736,6 +18827,33 @@ function bindEvents() {
       return;
     }
 
+    const therapistLoginForm = e.target.closest('[data-auth-form="therapist-login"]');
+    if (therapistLoginForm) {
+      e.preventDefault();
+      const formData = new FormData(therapistLoginForm);
+      resetAuthForm("therapist");
+      state.authForm.password = String(formData.get("password") || "");
+      state.authBusy = true;
+      state.authError = null;
+      state.authNotice = null;
+      render();
+      const result = await Auth.loginUser({
+        email: getClinicianEmail(),
+        password: state.authForm.password,
+      });
+      state.authBusy = false;
+      if (!result.ok) {
+        state.authError = result.error;
+        render({ scrollToTop: true });
+        return;
+      }
+      state.authForm.password = "";
+      state.authForm.confirmPassword = "";
+      routeAfterAuth(result.user);
+      render({ scrollToTop: true });
+      return;
+    }
+
     const loginForm = e.target.closest('[data-auth-form="login"]');
     if (loginForm) {
       e.preventDefault();
@@ -18767,7 +18885,10 @@ function bindEvents() {
     if (forgotForm) {
       e.preventDefault();
       const formData = new FormData(forgotForm);
-      state.authForm.email = String(formData.get("email") || "");
+      state.authForm.email =
+        state.authForm.role === "therapist"
+          ? getClinicianEmail()
+          : String(formData.get("email") || "");
       state.authBusy = true;
       state.authError = null;
       state.authNotice = null;

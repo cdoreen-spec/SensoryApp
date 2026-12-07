@@ -93,7 +93,7 @@ const SsotBackend = (() => {
     return Boolean(configuredUrl());
   }
 
-  const STAFF_SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+  const STAFF_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
   function readPersistedSessionToken() {
     try {

@@ -84,5 +84,5 @@ test("card sheet keeps sensory results, Saturday, and the separate yes and no an
   assert.equal(html.includes("<script>"), false);
   assert.match(html, /&lt;script&gt;/);
   assert.match(html, /Sensory systems/);
-  assert.match(html, /Pulled out of the totals/);
+  assert.match(html, /A closer look/);
 });

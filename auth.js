@@ -288,7 +288,7 @@ function saveSettings(partial) {
   return next;
 }
 
-const STAFF_SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+const STAFF_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
 function isStaffRole(role) {
   return role === AUTH_ROLES.therapist || role === AUTH_ROLES.admin;
