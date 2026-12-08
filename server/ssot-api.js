@@ -490,6 +490,11 @@ function mergeUserFields(current, incoming, id) {
       merged.linkConsumedAt = current.linkConsumedAt || current.screeningCompletedAt || merged.linkConsumedAt;
       merged.inviteToken = "";
     }
+    if (current.linkPasswordIssuedAt) {
+      merged.passwordHash = current.passwordHash;
+      merged.salt = current.salt;
+      merged.linkPasswordIssuedAt = current.linkPasswordIssuedAt;
+    }
     if (patientCategory(merged) !== "hospital") merged.clientCode = "";
   }
   enforceSingleAdmin(merged);
@@ -1346,6 +1351,13 @@ async function handleLoginWithInvite(state, body) {
   if (expires && expires < Date.now()) {
     return json(403, { ok: false, error: "This questionnaire invitation has expired." });
   }
+  if (patientCategory(user) !== "hospital") {
+    return json(401, {
+      ok: false,
+      code: "password-required",
+      error: "Sign in with the email and password sent with this questionnaire.",
+    });
+  }
   if (user.temporaryPassword) delete user.temporaryPassword;
   user.lastLoginAt = new Date().toISOString();
   user.updatedAt = user.lastLoginAt;
@@ -1986,7 +1998,8 @@ async function handleSendQuestionnaireLink(state, body, origin) {
     if (!patient.salt) patient.salt = createSalt();
     patient.passwordHash = hashPassword(password, patient.salt);
     patient.passwordCustomized = true;
-    patient.updatedAt = new Date().toISOString();
+    patient.linkPasswordIssuedAt = new Date().toISOString();
+    patient.updatedAt = patient.linkPasswordIssuedAt;
   } else if (body.keepEmail === true) {
     patient.email = to;
     patient.emailKept = true;

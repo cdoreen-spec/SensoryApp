@@ -494,12 +494,20 @@ async function loginWithInviteToken(token) {
     try {
       const remote = await SsotBackend.loginWithInvite(inviteToken);
       if (!remote?.ok || !remote.user?.id) {
-        return { ok: false, error: remote?.error || "This questionnaire link is not valid." };
+        return {
+          ok: false,
+          error: remote?.error || "This questionnaire link is not valid.",
+          code: remote?.code || "",
+        };
       }
       setSession(remote.user.id);
       return { ok: true, user: remote.user };
     } catch (err) {
-      return { ok: false, error: err?.message || "Could not reach the practice server." };
+      return {
+        ok: false,
+        error: err?.message || "Could not reach the practice server.",
+        code: err?.code || "",
+      };
     }
   }
   const user = findUserByInviteToken(inviteToken);
@@ -511,6 +519,16 @@ async function loginWithInviteToken(token) {
   }
   if (user.status !== AUTH_STATUS.active) {
     return { ok: false, error: "This account is not active." };
+  }
+  if (user.screeningCompletedAt || user.linkConsumedAt) {
+    return { ok: false, error: "This questionnaire link has already been used." };
+  }
+  if (user.category !== "hospital") {
+    return {
+      ok: false,
+      code: "password-required",
+      error: "Sign in with the email and password sent with this questionnaire.",
+    };
   }
   setSession(user.id);
   return { ok: true, user: publicUser(user) };

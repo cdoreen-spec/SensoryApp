@@ -3988,7 +3988,7 @@ function handleLogout() {
   }
 }
 
-function refreshInviteSignIn() {
+async function refreshInviteSignIn() {
   if (!isPatientInvite() || !state.pendingInviteToken) return;
   const assigned = lookupAssignedPatientByToken(state.pendingInviteToken);
   const user = currentAuthUser();
@@ -3997,8 +3997,25 @@ function refreshInviteSignIn() {
     continueInviteSession();
     return;
   }
-  if (assigned && user?.role === "patient" && user.id !== assigned.id && typeof Auth !== "undefined" && Auth.logoutUser) {
+  if (user?.role === "patient" && typeof Auth !== "undefined" && Auth.logoutUser) {
     Auth.logoutUser();
+  }
+  if (typeof Auth !== "undefined" && Auth.loginWithInviteToken) {
+    const opened = await Auth.loginWithInviteToken(state.pendingInviteToken);
+    if (opened?.ok && opened.user) {
+      applyPatientAssignment(opened.user);
+      continueInviteSession();
+      return;
+    }
+    beginInviteAccountGate();
+    if (opened?.code === "password-required") {
+      state.authError = null;
+      state.authNotice = opened.error;
+      return;
+    }
+    state.authNotice = null;
+    state.authError = opened?.error || "This questionnaire link is not valid.";
+    return;
   }
   beginInviteAccountGate();
 }
@@ -4015,21 +4032,6 @@ function reconnectStaffServerSession() {
 
 function signedInPatientMatchesInvite(user, assigned) {
   return Boolean(user?.role === "patient" && assigned && user.id === assigned.id);
-}
-
-async function signInFromInviteLink() {
-  const user = currentAuthUser();
-  const assigned = lookupAssignedPatientByToken(state.pendingInviteToken);
-  const samePatient = signedInPatientMatchesInvite(user, assigned);
-  if (samePatient) {
-    continueInviteSession();
-    render();
-    return;
-  }
-  beginInviteAccountGate();
-  state.authNotice =
-    "Sign in with the email and password your therapist sent you to open the sensory questionnaire.";
-  render();
 }
 
 function beginInviteAccountGate() {
@@ -4524,11 +4526,8 @@ function readInviteFromUrl() {
     const assigned = lookupAssignedPatientByToken(state.pendingInviteToken);
     if (assigned) applyPatientAssignment(assigned);
     const signedInPatient = currentAuthUser();
-    const alreadySignedIn = signedInPatientMatchesInvite(signedInPatient, assigned);
-    if (alreadySignedIn) {
+    if (signedInPatientMatchesInvite(signedInPatient, assigned)) {
       continueInviteSession();
-    } else {
-      void signInFromInviteLink();
     }
     return;
   }
@@ -19959,7 +19958,7 @@ async function bootApp() {
       console.error("Failed to seed admin account:", err);
     }
   }
-  refreshInviteSignIn();
+  await refreshInviteSignIn();
   reconnectStaffServerSession();
   // Deep links to admin settings require an active admin session.
   if (state.view === "settings") {

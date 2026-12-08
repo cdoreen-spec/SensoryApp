@@ -425,6 +425,13 @@ const SsotBackend = (() => {
   }
 
   async function practiceAction(action, fields = {}) {
+    if (getSessionToken()) {
+      try {
+        await flush();
+      } catch (err) {
+        console.warn("Could not save before the practice action:", err);
+      }
+    }
     const data = await request({
       action,
       sessionToken: getSessionToken(),
