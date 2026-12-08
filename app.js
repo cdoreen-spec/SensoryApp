@@ -3988,7 +3988,7 @@ function handleLogout() {
   }
 }
 
-function refreshInviteSignIn() {
+async function refreshInviteSignIn() {
   if (!isPatientInvite() || !state.pendingInviteToken) return;
   const assigned = lookupAssignedPatientByToken(state.pendingInviteToken);
   const user = currentAuthUser();
@@ -3997,8 +3997,25 @@ function refreshInviteSignIn() {
     continueInviteSession();
     return;
   }
-  if (assigned && user?.role === "patient" && user.id !== assigned.id && typeof Auth !== "undefined" && Auth.logoutUser) {
+  if (user?.role === "patient" && typeof Auth !== "undefined" && Auth.logoutUser) {
     Auth.logoutUser();
+  }
+  if (typeof Auth !== "undefined" && Auth.loginWithInviteToken) {
+    const opened = await Auth.loginWithInviteToken(state.pendingInviteToken);
+    if (opened?.ok && opened.user) {
+      applyPatientAssignment(opened.user);
+      continueInviteSession();
+      return;
+    }
+    beginInviteAccountGate();
+    if (opened?.code === "password-required") {
+      state.authError = null;
+      state.authNotice = opened.error;
+      return;
+    }
+    state.authNotice = null;
+    state.authError = opened?.error || "This questionnaire link is not valid.";
+    return;
   }
   beginInviteAccountGate();
 }
@@ -4017,26 +4034,12 @@ function signedInPatientMatchesInvite(user, assigned) {
   return Boolean(user?.role === "patient" && assigned && user.id === assigned.id);
 }
 
-async function signInFromInviteLink() {
-  const user = currentAuthUser();
-  const assigned = lookupAssignedPatientByToken(state.pendingInviteToken);
-  const samePatient = signedInPatientMatchesInvite(user, assigned);
-  if (samePatient) {
-    continueInviteSession();
-    render();
-    return;
-  }
-  beginInviteAccountGate();
-  state.authNotice =
-    "Sign in with the email and password your therapist sent you to open the sensory questionnaire.";
-  render();
-}
-
 function beginInviteAccountGate() {
   resetAuthForm("patient");
   const assigned = lookupAssignedPatientByToken(state.pendingInviteToken);
   if (assigned) {
-    state.authForm.email = assigned.email || "";
+    state.authForm.email =
+      assigned.category === "hospital" && assigned.clientCode ? assigned.clientCode : assigned.email || "";
     state.authForm.name = assignedPatientFullName(assigned);
   }
   state.view = "login";
@@ -4524,11 +4527,8 @@ function readInviteFromUrl() {
     const assigned = lookupAssignedPatientByToken(state.pendingInviteToken);
     if (assigned) applyPatientAssignment(assigned);
     const signedInPatient = currentAuthUser();
-    const alreadySignedIn = signedInPatientMatchesInvite(signedInPatient, assigned);
-    if (alreadySignedIn) {
+    if (signedInPatientMatchesInvite(signedInPatient, assigned)) {
       continueInviteSession();
-    } else {
-      void signInFromInviteLink();
     }
     return;
   }
@@ -7240,6 +7240,8 @@ function renderAuthShell({ eyebrow, title, lead, body, footer = "" }) {
 function renderLogin() {
   const form = state.authForm;
   const invite = isPatientInvite();
+  const invited = invite ? currentAssignedPatient() : null;
+  const hospitalInvite = Boolean(invited && invited.category === "hospital" && invited.clientCode);
   if (!invite && form.role === "therapist") {
     return renderAuthShell({
       eyebrow: "Therapist account",
@@ -7251,14 +7253,16 @@ function renderLogin() {
   return renderAuthShell({
     eyebrow: invite ? "Patient invite" : "Account",
     title: "Sign in",
-    lead: invite
-      ? "Sign in with the email and password your therapist sent you."
-      : "Sign in with the email and password you were sent. Patients use the details from their questionnaire email.",
+    lead: hospitalInvite
+      ? "Sign in with the client code and password your therapist sent you. The client code is the username."
+      : invite
+        ? "Sign in with the email and password your therapist sent you."
+        : "Sign in with the email and password you were sent. Patients use the details from their questionnaire email.",
     body: `
       <form class="auth__form" data-auth-form="login">
         <label class="auth__field">
-          <span>Email</span>
-          <input type="email" name="email" data-auth-field="email" autocomplete="email" required value="${escapeHtml(form.email)}" />
+          <span>${hospitalInvite ? "Username" : "Email"}</span>
+          <input type="${hospitalInvite ? "text" : "email"}" name="email" data-auth-field="email" autocomplete="${hospitalInvite ? "username" : "email"}" required value="${escapeHtml(form.email)}" />
         </label>
         <label class="auth__field">
           <span>Password</span>
@@ -19959,7 +19963,7 @@ async function bootApp() {
       console.error("Failed to seed admin account:", err);
     }
   }
-  refreshInviteSignIn();
+  await refreshInviteSignIn();
   reconnectStaffServerSession();
   // Deep links to admin settings require an active admin session.
   if (state.view === "settings") {

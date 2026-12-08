@@ -501,18 +501,29 @@ const Hospital = (() => {
     if (!panel) return "";
     if (panel.mode === "email") {
       const withCredentials = panel.includeCredentials === true;
+      const hospital = panel.hospital === true;
       return `
         <form class="link-panel" data-link-form>
           <h3 class="dashboard__panel-title">Email a link</h3>
           <p class="prefs-hint">${
-            withCredentials
-              ? "The email includes a username and password so they can sign in and complete the questionnaire at home. The email address is their username. They type it in the Email field."
-              : "The message is a short invitation and the link. It does not include health details. The address is not saved unless you tick the box."
+            hospital
+              ? "The email includes a username and password. The username is the client code. They type it in the Username field. The address below is only where the message is sent."
+              : withCredentials
+                ? "The email includes a username and password so they can sign in and complete the questionnaire at home. The email address is their username. They type it in the Email field."
+                : "The message is a short invitation and the link. It does not include health details. The address is not saved unless you tick the box."
           }</p>
           ${panel.error ? `<p class="error-banner" role="alert">${escapeHtml(panel.error)}</p>` : ""}
           ${panel.notice ? `<p class="auth__notice" role="status">${escapeHtml(panel.notice)}</p>` : ""}
+          ${
+            hospital
+              ? `<label class="auth__field">
+                  <span>Username</span>
+                  <input type="text" readonly value="${escapeHtml(panel.username || "")}" aria-label="Username" />
+                </label>`
+              : ""
+          }
           <label class="auth__field">
-            <span>${withCredentials ? "Email address (username)" : "Email address"}</span>
+            <span>${!hospital && withCredentials ? "Email address (username)" : "Email address"}</span>
             <input type="email" name="to" required autocomplete="off" value="${escapeHtml(panel.to || "")}" />
           </label>
           ${
@@ -521,7 +532,19 @@ const Hospital = (() => {
                   <span>Password</span>
                   <input type="text" name="password" required minlength="8" autocomplete="off" spellcheck="false" value="${escapeHtml(panel.password || "")}" />
                 </label>
-                <p class="prefs-hint">These details are inserted into the email. The address is kept as their username so they can sign in again.</p>`
+                <p class="prefs-hint">${
+                  hospital
+                    ? "The client code and this password are inserted into the email."
+                    : "These details are inserted into the email. The address is kept as their username so they can sign in again."
+                }</p>
+                ${
+                  hospital
+                    ? `<label class="prefs-choice">
+                        <input type="checkbox" name="keepEmail" ${panel.keepEmail ? "checked" : ""} />
+                        <span><strong>Keep this email on the record</strong><em>Leave this unticked and the address is used only to send the message.</em></span>
+                      </label>`
+                    : ""
+                }`
               : `<label class="prefs-choice">
                   <input type="checkbox" name="keepEmail" ${panel.keepEmail ? "checked" : ""} />
                   <span><strong>Keep this email on the record</strong><em>Leave this unticked and the address is used only to send the message.</em></span>
@@ -621,14 +644,16 @@ const Hospital = (() => {
   }
 
   async function openEmail(patient) {
-    const includeCredentials = patient.category !== "hospital";
+    const hospital = patient.category === "hospital";
     state.linkPanel = {
       mode: "email",
       patientId: patient.id,
-      to: includeCredentials && patient.emailKept ? patient.email || "" : "",
-      keepEmail: includeCredentials,
-      includeCredentials,
-      password: includeCredentials ? createLinkPassword() : "",
+      to: !hospital && patient.emailKept ? patient.email || "" : "",
+      keepEmail: false,
+      includeCredentials: true,
+      hospital,
+      username: hospital ? patient.clientCode || "" : "",
+      password: createLinkPassword(),
       error: null,
       notice: null,
     };
@@ -1141,7 +1166,8 @@ const Hospital = (() => {
     const data = new FormData(form);
     const to = String(data.get("to") || "").trim();
     const includeCredentials = panel.includeCredentials === true;
-    const keepEmail = includeCredentials || data.get("keepEmail") === "on";
+    const hospital = panel.hospital === true;
+    const keepEmail = hospital ? data.get("keepEmail") === "on" : includeCredentials || data.get("keepEmail") === "on";
     const password = includeCredentials ? String(data.get("password") || "") : "";
     if (includeCredentials && password.length < 8) {
       panel.to = to;
@@ -1175,16 +1201,21 @@ const Hospital = (() => {
       }
       if (!result?.ok && result?.error && !result?.inviteUrl) throw new Error(result.error);
       const issuedPassword = result?.password || password;
-      const username = result?.username || (includeCredentials ? to : "");
+      const username = result?.username || panel.username || (hospital ? "" : to);
       state.linkPanel = {
         ...panel,
         busy: false,
-        to: username || to,
+        to,
+        username,
         password: includeCredentials ? issuedPassword : "",
         notice: includeCredentials
           ? result.emailed
-            ? "Link sent. The username and password below are in the email, so they can sign in at home."
-            : "The email was not sent. The username and password below are ready if you need to give them another way."
+            ? hospital
+              ? `Link sent. Username ${username} and the password below are in the email.`
+              : "Link sent. The username and password below are in the email, so they can sign in at home."
+            : hospital
+              ? `The email was not sent. Username ${username} and the password below are ready to pass on.`
+              : "The email was not sent. The username and password below are ready if you need to give them another way."
           : result.emailed
             ? keepEmail
               ? "Link sent. The email address has been kept on this record."
