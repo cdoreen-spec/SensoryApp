@@ -8962,6 +8962,17 @@ body.is-pain-screen .site-footer {
   .specific-results__grid--teen {
     grid-template-columns: 1fr;
   }
+
+  /* Column and row placements are for the two-column sheet. On a phone they
+     open an extra column that runs off the screen. */
+  .specific-results__grid--teen .specific-results__card[data-domain="auditory"],
+  .specific-results__grid--teen .specific-results__card[data-domain="tactile"],
+  .specific-results__grid--teen .specific-results__card[data-domain="movement"],
+  .specific-results__grid--teen .specific-results__photo--auditory,
+  .specific-results__grid--teen .specific-results__photo-pair {
+    grid-column: auto;
+    grid-row: auto;
+  }
 }
 
 .specific-results__card {
@@ -23814,6 +23825,54 @@ body.is-kiosk .preview-bar,
 body.is-kiosk .page-bg,
 body.is-kiosk .print-brand {
   display: none !important;
+}
+
+/* Phone: keep scores, forms, and the footer inside the screen. */
+@media screen and (max-width: 720px) {
+  .sense-glance--split .sense-glance__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .sense-glance__card {
+    min-width: 0;
+  }
+
+  .sense-glance__title,
+  .sense-glance__blurb,
+  .balance-bar__axis span,
+  .balance-bar__status {
+    overflow-wrap: anywhere;
+  }
+
+  .couple-score-compare {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .couple-score-compare__table {
+    table-layout: fixed;
+  }
+
+  .couple-score-compare__table th,
+  .couple-score-compare__table td {
+    padding: 0.45rem 0.4rem;
+    overflow-wrap: anywhere;
+  }
+
+  body.is-home .site-footer {
+    padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .footer-contact {
+    overflow-wrap: anywhere;
+  }
+
+  input,
+  select,
+  textarea {
+    /* Beat `font: inherit` on labelled fields so iOS does not zoom on focus. */
+    font-size: 16px !important;
+  }
 }
 
 body.is-kiosk .brand-tagline {
