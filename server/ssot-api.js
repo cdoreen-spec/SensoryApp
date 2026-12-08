@@ -162,6 +162,17 @@ function patientCategory(user) {
   return user.category === "hospital" ? "hospital" : "private";
 }
 
+function sameClientCode(user, typed) {
+  const code = String(user?.clientCode || "").trim().toUpperCase();
+  const value = String(typed || "").trim().toUpperCase();
+  return Boolean(code) && code === value;
+}
+
+function inviteUsernameMatches(user, typed) {
+  if (patientCategory(user) === "hospital" && user.clientCode) return sameClientCode(user, typed);
+  return normalizeEmail(user?.email) === normalizeEmail(typed);
+}
+
 function canAccessPatient(actor, patient) {
   if (!actor || !patient || patient.role !== ROLES.patient) return false;
   if (actor.status !== STATUS.active) return false;
@@ -1274,13 +1285,25 @@ async function handleLogin(state, body, origin) {
   const password = String(body.password || "");
   const inviteToken = String(body.inviteToken || "").trim();
   let candidates = state.users.filter((entry) => entry.email === email);
+  if (!candidates.length) {
+    const byCode = state.users.filter(
+      (entry) => entry.role === ROLES.patient && sameClientCode(entry, body.email)
+    );
+    if (byCode.length) candidates = byCode;
+  }
   if (inviteToken) {
     const invited = (state.users || []).find((entry) => entry.inviteToken && entry.inviteToken === inviteToken);
     if (!invited || invited.role !== ROLES.patient) {
       return json(401, { ok: false, error: "This questionnaire link is not valid." });
     }
-    if (email && invited.email !== email) {
-      return json(401, { ok: false, error: "Use the email and password sent for this questionnaire." });
+    if (!inviteUsernameMatches(invited, body.email)) {
+      return json(401, {
+        ok: false,
+        error:
+          patientCategory(invited) === "hospital"
+            ? "Use the client code and password sent for this questionnaire."
+            : "Use the email and password sent for this questionnaire.",
+      });
     }
     const expires = Date.parse(invited.expiresAt || "") || 0;
     if (expires && expires < Date.now()) {
@@ -1351,11 +1374,14 @@ async function handleLoginWithInvite(state, body) {
   if (expires && expires < Date.now()) {
     return json(403, { ok: false, error: "This questionnaire invitation has expired." });
   }
-  if (patientCategory(user) !== "hospital") {
+  const hospital = patientCategory(user) === "hospital";
+  if (!hospital || user.linkPasswordIssuedAt) {
     return json(401, {
       ok: false,
       code: "password-required",
-      error: "Sign in with the email and password sent with this questionnaire.",
+      error: hospital
+        ? "Sign in with the client code and password sent with this questionnaire."
+        : "Sign in with the email and password sent with this questionnaire.",
     });
   }
   if (user.temporaryPassword) delete user.temporaryPassword;
@@ -1985,26 +2011,30 @@ async function handleSendQuestionnaireLink(state, body, origin) {
   }
   const privatePatient = patientCategory(patient) !== "hospital";
   let username = "";
-  let password = "";
+  let password = String(body.password || "");
+  if (password && (password.length < 8 || password.length > 80)) {
+    return json(400, { ok: false, error: "Password must be at least 8 characters." });
+  }
+  if (!password) password = createTemporaryPassword();
   if (privatePatient) {
-    password = String(body.password || "");
-    if (password && (password.length < 8 || password.length > 80)) {
-      return json(400, { ok: false, error: "Password must be at least 8 characters." });
-    }
-    if (!password) password = createTemporaryPassword();
     username = to;
     patient.email = username;
     patient.emailKept = true;
-    if (!patient.salt) patient.salt = createSalt();
-    patient.passwordHash = hashPassword(password, patient.salt);
-    patient.passwordCustomized = true;
-    patient.linkPasswordIssuedAt = new Date().toISOString();
-    patient.updatedAt = patient.linkPasswordIssuedAt;
-  } else if (body.keepEmail === true) {
-    patient.email = to;
-    patient.emailKept = true;
-    patient.updatedAt = new Date().toISOString();
+  } else {
+    username = String(patient.clientCode || "").trim().toUpperCase();
+    if (!username) {
+      return json(400, { ok: false, error: "This hospital patient needs a client code before the link can be sent." });
+    }
+    if (body.keepEmail === true) {
+      patient.email = to;
+      patient.emailKept = true;
+    }
   }
+  if (!patient.salt) patient.salt = createSalt();
+  patient.passwordHash = hashPassword(password, patient.salt);
+  patient.passwordCustomized = true;
+  patient.linkPasswordIssuedAt = new Date().toISOString();
+  patient.updatedAt = patient.linkPasswordIssuedAt;
   const inviteUrl = buildPatientLink(patient, body.origin || origin);
   const expiresLabel = formatExpiry(patient.expiresAt);
   const message = questionnaireLinkText({
@@ -2049,7 +2079,8 @@ async function handleSendQuestionnaireLink(state, body, origin) {
     inviteUrl,
     expiresAt: patient.expiresAt,
     emailKept: patient.emailKept === true,
-    ...(privatePatient ? { username, password } : {}),
+    username,
+    password,
     user: publicUser(patient),
     ...staffSnapshot(state, actor),
   });

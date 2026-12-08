@@ -523,15 +523,25 @@ async function loginWithInviteToken(token) {
   if (user.screeningCompletedAt || user.linkConsumedAt) {
     return { ok: false, error: "This questionnaire link has already been used." };
   }
-  if (user.category !== "hospital") {
+  const hospital = user.category === "hospital";
+  if (!hospital || user.linkPasswordIssuedAt) {
     return {
       ok: false,
       code: "password-required",
-      error: "Sign in with the email and password sent with this questionnaire.",
+      error: hospital
+        ? "Sign in with the client code and password sent with this questionnaire."
+        : "Sign in with the email and password sent with this questionnaire.",
     };
   }
   setSession(user.id);
   return { ok: true, user: publicUser(user) };
+}
+
+function inviteUsernameMatches(user, typed) {
+  if (user?.category === "hospital" && user.clientCode) {
+    return String(typed || "").trim().toUpperCase() === String(user.clientCode).trim().toUpperCase();
+  }
+  return normalizeEmail(user?.email) === normalizeEmail(typed);
 }
 
 async function loginUser({ email, password, inviteToken = "" }) {
@@ -558,8 +568,14 @@ async function loginUser({ email, password, inviteToken = "" }) {
     if (!invited || invited.role !== AUTH_ROLES.patient) {
       return { ok: false, error: "This questionnaire link is not valid." };
     }
-    if (invited.email !== normalizedEmail) {
-      return { ok: false, error: "Use the email and password sent for this questionnaire." };
+    if (!inviteUsernameMatches(invited, email)) {
+      return {
+        ok: false,
+        error:
+          invited.category === "hospital"
+            ? "Use the client code and password sent for this questionnaire."
+            : "Use the email and password sent for this questionnaire.",
+      };
     }
     if (isPatientAssignmentExpired(invited)) {
       return { ok: false, error: "This questionnaire invitation has expired." };
@@ -872,8 +888,9 @@ async function applyIssuedPatientPassword(userId, password) {
   user.passwordHash = await hashPassword(trimmed, salt);
   user.temporaryPassword = trimmed;
   user.passwordCustomized = true;
-  user.emailKept = true;
-  user.updatedAt = new Date().toISOString();
+  if (user.category !== "hospital") user.emailKept = true;
+  user.linkPasswordIssuedAt = new Date().toISOString();
+  user.updatedAt = user.linkPasswordIssuedAt;
   saveUsers(users);
   return { ok: true, user: publicUser(user), password: trimmed };
 }

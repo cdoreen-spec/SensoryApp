@@ -42,7 +42,7 @@ async function login(email, password) {
 }
 
 describe("sending and receiving a questionnaire", { concurrency: 1 }, () => {
-  test("a hospital link opens the questionnaire with nothing else to enter", async () => {
+  test("a hospital link signs in with the client code and the password from the email", async () => {
     const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
     const pushed = await handleRequest({
       action: "push",
@@ -78,13 +78,31 @@ describe("sending and receiving a questionnaire", { concurrency: 1 }, () => {
     });
     assert.equal(sent.status, 200, sent.body.error);
     assert.equal(sent.body.emailed, false);
-    assert.equal(sent.body.password, undefined);
-    assert.equal(sent.body.username, undefined);
+    assert.equal(sent.body.username, "MHF-0142");
+    assert.ok(sent.body.password);
+    assert.ok(sent.body.password.length >= 8);
     assert.equal(inviteTokenFrom(sent.body.inviteUrl), "hospital-invite-token");
     assert.equal(sent.body.user.email, "");
 
-    const opened = await handleRequest({
+    const needsPassword = await handleRequest({
       action: "loginWithInvite",
+      inviteToken: "hospital-invite-token",
+    });
+    assert.equal(needsPassword.status, 401);
+    assert.equal(needsPassword.body.code, "password-required");
+
+    const wrongCode = await handleRequest({
+      action: "login",
+      email: "ward@example.com",
+      password: sent.body.password,
+      inviteToken: "hospital-invite-token",
+    });
+    assert.equal(wrongCode.status, 401);
+
+    const opened = await handleRequest({
+      action: "login",
+      email: "MHF-0142",
+      password: sent.body.password,
       inviteToken: "hospital-invite-token",
     });
     assert.equal(opened.status, 200, opened.body.error);

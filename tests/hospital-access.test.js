@@ -234,8 +234,20 @@ test("email link is not stored unless asked, and the message has no health detai
   assert.match(sent.body.inviteUrl, /patient=/);
   assert.equal(sent.body.user.email, "");
   assert.equal(sent.body.user.emailKept, false);
-  assert.equal(sent.body.username, undefined);
-  assert.equal(sent.body.password, undefined);
+  assert.equal(sent.body.username, "MHF-0142");
+  assert.ok(sent.body.password);
+  assert.ok(sent.body.password.length >= 8);
+  const hospitalSignIn = await handleRequest({
+    action: "login",
+    email: "mhf-0142",
+    password: sent.body.password,
+    inviteToken: new URL(sent.body.inviteUrl).searchParams.get("patient"),
+  });
+  assert.equal(hospitalSignIn.status, 200, hospitalSignIn.body.error);
+  assert.equal(hospitalSignIn.body.user.id, "hospital-granted");
+  const rawAfterSend = fs.readFileSync(storePath, "utf8");
+  assert.equal(rawAfterSend.includes(sent.body.password), false);
+  assert.equal(rawAfterSend.includes("ward@example.com"), false);
   const tooShort = await handleRequest({
     action: "sendQuestionnaireLink",
     sessionToken: admin.token,
@@ -264,6 +276,7 @@ test("email link is not stored unless asked, and the message has no health detai
   assert.equal(log.includes("family@example.com"), false);
   assert.equal(log.includes("Home-pass-1234"), false);
   assert.equal(log.includes("ward@example.com"), false);
+  assert.equal(log.includes(sent.body.password), false);
   assert.equal(log.includes("Sleep"), false);
   const signedIn = await handleRequest({
     action: "login",

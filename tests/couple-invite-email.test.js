@@ -46,18 +46,25 @@ test("a private questionnaire link email inserts the username and password", () 
   assert.match(text, /Password: Home-pass-1234/);
 });
 
-test("a hospital questionnaire link email does not add a username or password", () => {
+test("a hospital questionnaire link email uses the client code as the username", () => {
   const html = buildEmailHtml({
     kind: "questionnaire-link",
+    email: "MHF-0142",
+    password: "Ward-pass-1234",
     inviteUrl: "https://example.com/?invite=1&patient=abc",
     expiresAt: "21 December 2026",
   });
-  assert.match(html, /nothing else you need to enter/);
-  assert.doesNotMatch(html, /Username/);
+  assert.match(html, /Username/);
+  assert.match(html, /MHF-0142/);
+  assert.match(html, /Ward-pass-1234/);
+  assert.match(html, /client code/);
   const text = questionnaireLinkText({
+    email: "MHF-0142",
+    password: "Ward-pass-1234",
     inviteUrl: "https://example.com/?invite=1&patient=abc",
     expiresAt: "21 December 2026",
   });
-  assert.doesNotMatch(text, /Username:/);
-  assert.doesNotMatch(text, /Password:/);
+  assert.match(text, /Username: MHF-0142/);
+  assert.match(text, /Password: Ward-pass-1234/);
+  assert.match(text, /client code/);
 });

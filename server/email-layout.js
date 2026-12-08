@@ -337,12 +337,15 @@ function questionnaireLinkText(options) {
     : "The link stops working once the questionnaire is finished.";
   const username = String(options.email || "").trim();
   const password = String(options.password || "");
+  const usernameIsCode = Boolean(username) && !username.includes("@");
   const lines = ["Hello,", ""];
   if (password) {
     lines.push(
       "Your occupational therapist at Soulful Sensory OT has invited you to complete a questionnaire at home.",
       "",
-      "Open the link below, then sign in with this username and password. Type the username in the Email field.",
+      usernameIsCode
+        ? "Open the link below, then sign in with this username and password. The username is the client code. Type it in the Username field."
+        : "Open the link below, then sign in with this username and password. Type the username in the Email field.",
       `Username: ${username}`,
       `Password: ${password}`,
       ""
@@ -361,10 +364,15 @@ function questionnaireLinkCopy(options) {
   const expires = options.expiresAt ? `The link expires on ${options.expiresAt}. ` : "";
   const username = String(options.email || "").trim();
   const password = String(options.password || "");
+  const usernameIsCode = Boolean(username) && !username.includes("@");
   const credentials = password
     ? `
       <p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">
-        Open the button below, then sign in with this username and password so you can complete the questionnaire at home. Type the username in the Email field.
+        Open the button below, then sign in with this username and password so you can complete the questionnaire at home. ${
+          usernameIsCode
+            ? "The username is the client code. Type it in the Username field."
+            : "Type the username in the Email field."
+        }
       </p>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px;background:${COLORS.cream};border:1px solid ${COLORS.line};border-radius:14px;">
         <tr>
