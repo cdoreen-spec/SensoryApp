@@ -69,7 +69,7 @@ Emails go out from Gmail through the practice server. Set `GMAIL_APP_PASSWORD` i
 
 Cayley is the only admin. She signs in with the same email and `ADMIN_PASSWORD` as before. In **Admin → Therapists** she adds each occupational therapist with their own email and password. Only she can deactivate, remove, or reset those accounts.
 
-Hospital patients are stored under a **client code** (for example MHF-0142) instead of a name. Private patients are still added by name. A phone number stays optional.
+Hospital patients are stored under a **client code** (for example MHF-0142) instead of a name. Adding a hospital patient creates a new code automatically, and that code is not reused. Private patients are still added by name. A phone number stays optional.
 
 - **Private patients** are visible only to the admin.
 - **Hospital patients** are visible to the therapist who created them, and to any therapist the admin ticks under **Choose therapists**.

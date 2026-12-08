@@ -162,6 +162,43 @@ function patientCategory(user) {
   return user.category === "hospital" ? "hospital" : "private";
 }
 
+function normaliseClientCode(value) {
+  return String(value || "").trim().toUpperCase();
+}
+
+function nextHospitalClientCode(users) {
+  const used = new Set();
+  let max = 0;
+  for (const entry of users || []) {
+    const code = normaliseClientCode(entry && entry.clientCode);
+    if (!code) continue;
+    used.add(code);
+    const match = /^MHF-(\d+)$/.exec(code);
+    if (!match) continue;
+    const value = Number(match[1]);
+    if (Number.isSafeInteger(value) && value > max) max = value;
+  }
+  let n = max + 1;
+  let code = `MHF-${String(n).padStart(4, "0")}`;
+  while (used.has(code) && n < max + 100000) {
+    n += 1;
+    code = `MHF-${String(n).padStart(4, "0")}`;
+  }
+  if (used.has(code)) code = `MHF-${n}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+  return code;
+}
+
+function ensureUniqueHospitalCode(users, requested) {
+  const code = normaliseClientCode(requested);
+  const used = new Set();
+  for (const entry of users || []) {
+    const existing = normaliseClientCode(entry && entry.clientCode);
+    if (existing) used.add(existing);
+  }
+  if (/^[A-Z0-9][A-Z0-9-]{1,31}$/.test(code) && !used.has(code)) return code;
+  return nextHospitalClientCode(users);
+}
+
 function canAccessPatient(actor, patient) {
   if (!actor || !patient || patient.role !== ROLES.patient) return false;
   if (actor.status !== STATUS.active) return false;
@@ -1131,11 +1168,10 @@ function logNewPatients(state, beforeIds, actor) {
   }
 }
 
-function sanitizeNewHospitalPatient(actor, incoming) {
-  const clientCode = String(incoming?.clientCode || "").trim();
+function sanitizeNewHospitalPatient(actor, incoming, users) {
   const questionnaireType = String(incoming?.questionnaireType || "").trim();
-  if (!clientCode || !questionnaireType) return null;
-  if (!/^[A-Za-z0-9][A-Za-z0-9-]{1,31}$/.test(clientCode)) return null;
+  if (!questionnaireType) return null;
+  const clientCode = ensureUniqueHospitalCode(users, incoming?.clientCode);
   const keepEmail = incoming.emailKept === true;
   return {
     id: incoming.id,
@@ -1209,7 +1245,7 @@ function applyTherapistPush(state, actor, body) {
     const existing = (state.users || []).find((entry) => entry.id === incoming.id);
     if (!existing) {
       if (incoming.role && incoming.role !== ROLES.patient) continue;
-      const created = sanitizeNewHospitalPatient(actor, incoming);
+      const created = sanitizeNewHospitalPatient(actor, incoming, state.users);
       if (!created) continue;
       if (!created.passwordHash.startsWith("scrypt:") && !created.passwordHash.startsWith("pbkdf2:")) {
         created.salt = createSalt();
@@ -1253,6 +1289,58 @@ function applyTherapistPush(state, actor, body) {
   }
 }
 
+function stampHospitalClientCodes(state) {
+  const codes = new Map();
+  for (const user of state.users || []) {
+    if (!user || user.role !== ROLES.patient || user.category !== "hospital") continue;
+    const code = normaliseClientCode(user.clientCode);
+    if (code) codes.set(user.id, code);
+  }
+  for (const item of state.assessments?.items || []) {
+    const code = codes.get(item?.patientUserId);
+    if (!code) continue;
+    const previous = normaliseClientCode(item.demographics?.clientCode || item.summary?.clientCode);
+    if (item.demographics) {
+      if (!item.demographics.name || normaliseClientCode(item.demographics.name) === previous) {
+        item.demographics.name = code;
+      }
+      item.demographics.clientCode = code;
+    }
+    if (item.summary) {
+      if (!item.summary.patientName || normaliseClientCode(item.summary.patientName) === previous) {
+        item.summary.patientName = code;
+      }
+      item.summary.clientCode = code;
+    }
+  }
+}
+
+function alignNewHospitalCodes(state, beforeIds) {
+  const taken = new Set();
+  for (const user of state.users || []) {
+    if (!user || user.role !== ROLES.patient || user.category !== "hospital") continue;
+    if (!beforeIds.has(user.id)) continue;
+    const code = normaliseClientCode(user.clientCode);
+    if (code) taken.add(code);
+  }
+  for (const user of state.users || []) {
+    if (!user || user.role !== ROLES.patient || user.category !== "hospital") continue;
+    if (beforeIds.has(user.id)) continue;
+    const code = normaliseClientCode(user.clientCode);
+    const keep = /^[A-Z0-9][A-Z0-9-]{1,31}$/.test(code) && !taken.has(code);
+    if (keep) {
+      user.clientCode = code;
+      if (!String(user.name || "").trim()) user.name = code;
+    } else {
+      user.clientCode = "";
+      user.clientCode = nextHospitalClientCode(state.users);
+      user.name = user.clientCode;
+    }
+    taken.add(user.clientCode);
+  }
+  stampHospitalClientCodes(state);
+}
+
 function applyStaffPush(state, actor, body) {
   const beforeIds = new Set((state.users || []).map((user) => user.id));
   if (actor.role === ROLES.admin) {
@@ -1261,6 +1349,7 @@ function applyStaffPush(state, actor, body) {
   } else if (actor.role === ROLES.therapist) {
     applyTherapistPush(state, actor, body);
   }
+  alignNewHospitalCodes(state, beforeIds);
   logNewPatients(state, beforeIds, actor);
 }
 

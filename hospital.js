@@ -362,15 +362,11 @@ const Hospital = (() => {
       <section class="dashboard__panel patient-create" aria-labelledby="create-patient-heading">
         <h2 id="create-patient-heading" class="dashboard__panel-title">Add a patient</h2>
         <p class="prefs-lead">
-          Private patients are added by name. Hospital patients are added by a client code, such as MHF-0142, instead of a name. A link expires after ${linkDays()} days, and it also expires once the questionnaire is finished.
+          Private patients are added by name. Each hospital patient is given a new client code, such as MHF-0142, instead of a name. A link expires after ${linkDays()} days, and it also expires once the questionnaire is finished.
         </p>
         ${state.patientFormError ? `<p class="error-banner" role="alert">${escapeHtml(state.patientFormError)}</p>` : ""}
         <form class="patient-create__form" data-patient-form>
           <div class="patient-create__grid">
-            <label class="auth__field" data-hospital-fields ${category === "hospital" ? "" : "hidden"}>
-              <span>Client code</span>
-              <input type="text" name="clientCode" data-patient-field="clientCode" autocomplete="off" placeholder="MHF-0142" value="${escapeHtml(form.clientCode || "")}" ${category === "hospital" ? "required" : "disabled"} />
-            </label>
             <label class="auth__field">
               <span>Questionnaire</span>
               <select name="patient-questionnaire-type" required>
@@ -379,6 +375,7 @@ const Hospital = (() => {
             </label>
           </div>
           <p class="prefs-hint">${escapeHtml(assignment?.hint || "The patient completes this questionnaire. They cannot change it.")}</p>
+          <p class="prefs-hint" data-hospital-fields ${category === "hospital" ? "" : "hidden"}>A new client code is created for this patient. That code is not used again.</p>
           ${
             admin
               ? `<fieldset class="prefs-section">
@@ -415,7 +412,7 @@ const Hospital = (() => {
                   <textarea name="reasonForReferral" rows="3" ${category === "private" ? "" : "disabled"}>${escapeHtml(form.reasonForReferral || "")}</textarea>
                 </label>`
               : `<input type="hidden" name="patient-category" value="hospital" />
-                <p class="prefs-hint">Hospital patients are stored under the client code. Name and phone are not collected here.</p>`
+                <p class="prefs-hint">Name and phone are not collected for a hospital patient.</p>`
           }
           <div class="clinician__actions">
             <button type="submit" class="btn btn-primary" ${state.patientFormBusy ? "disabled" : ""}>

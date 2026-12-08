@@ -633,8 +633,29 @@ function normaliseClientCode(value) {
   return String(value || "").trim().toUpperCase();
 }
 
+function nextHospitalClientCode(users) {
+  const used = new Set();
+  let max = 0;
+  for (const entry of users || []) {
+    const code = normaliseClientCode(entry && entry.clientCode);
+    if (!code) continue;
+    used.add(code);
+    const match = /^MHF-(\d+)$/.exec(code);
+    if (!match) continue;
+    const value = Number(match[1]);
+    if (Number.isSafeInteger(value) && value > max) max = value;
+  }
+  let n = max + 1;
+  let code = `MHF-${String(n).padStart(4, "0")}`;
+  while (used.has(code) && n < max + 100000) {
+    n += 1;
+    code = `MHF-${String(n).padStart(4, "0")}`;
+  }
+  if (used.has(code)) code = `MHF-${n}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  return code;
+}
+
 async function createPatientAccount({
-  clientCode,
   firstName,
   surname,
   email,
@@ -663,7 +684,7 @@ async function createPatientAccount({
   const isAdmin = actor.role === AUTH_ROLES.admin;
   const patientCategory = !isAdmin || category === "hospital" ? "hospital" : "private";
   const hospital = patientCategory === "hospital";
-  const code = hospital ? normaliseClientCode(clientCode) : "";
+  const code = hospital ? nextHospitalClientCode(getUsers()) : "";
   const trimmedFirst = hospital ? "" : String(firstName || "").trim();
   const trimmedSurname = hospital ? "" : String(surname || "").trim();
   const fullName = [trimmedFirst, trimmedSurname].filter(Boolean).join(" ");
@@ -680,19 +701,7 @@ async function createPatientAccount({
     return { ok: false, error: "Please choose a questionnaire." };
   }
   const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (hospital) {
-    if (!/^[A-Z0-9][A-Z0-9-]{1,31}$/.test(code)) {
-      return { ok: false, error: "Enter a client code such as MHF-0142. Use letters, numbers and hyphens." };
-    }
-    const duplicate = getUsers().find(
-      (entry) =>
-        entry.role === AUTH_ROLES.patient &&
-        entry.category === "hospital" &&
-        normaliseClientCode(entry.clientCode) === code &&
-        entry.status !== AUTH_STATUS.disabled
-    );
-    if (duplicate) return { ok: false, error: "That client code is already in use." };
-  } else if (!trimmedFirst) {
+  if (!hospital && !trimmedFirst) {
     return { ok: false, error: "Please enter the patient’s name." };
   }
   if (!hospital && isTeen && !normalizedEmail && normalizedAlternate) {

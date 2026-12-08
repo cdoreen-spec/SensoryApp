@@ -275,6 +275,103 @@ test("email link is not stored unless asked, and the message has no health detai
   assert.equal(signedIn.body.user.id, "private-new");
 });
 
+test("each new hospital patient receives a different client code", async () => {
+  const therapist = await login("thandi@example.com", "therapist-secret");
+  const created = await handleRequest({
+    action: "push",
+    sessionToken: therapist.token,
+    users: [
+      {
+        id: "hospital-auto-1",
+        role: "patient",
+        category: "hospital",
+        emailKept: false,
+        questionnaireType: "adult",
+        lifeContext: "home",
+      },
+      {
+        id: "hospital-auto-2",
+        role: "patient",
+        category: "hospital",
+        clientCode: "MHF-0142",
+        name: "MHF-0142",
+        emailKept: false,
+        questionnaireType: "teen",
+        lifeContext: "school",
+      },
+    ],
+    assessments: {
+      version: 1,
+      items: [
+        {
+          id: "assessment-auto-2",
+          patientUserId: "hospital-auto-2",
+          status: "assigned",
+          respondent: "teen",
+          demographics: { name: "MHF-0142", clientCode: "MHF-0142" },
+          summary: { patientName: "MHF-0142", clientCode: "MHF-0142" },
+        },
+      ],
+    },
+  });
+  assert.equal(created.status, 200, created.body.error);
+  const again = await handleRequest({
+    action: "push",
+    sessionToken: therapist.token,
+    users: [
+      {
+        id: "hospital-auto-3",
+        role: "patient",
+        category: "hospital",
+        clientCode: "",
+        emailKept: false,
+        questionnaireType: "parent",
+      },
+    ],
+  });
+  assert.equal(again.status, 200, again.body.error);
+
+  const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  const adminCreated = await handleRequest({
+    action: "push",
+    sessionToken: admin.token,
+    users: [
+      {
+        id: "hospital-auto-admin",
+        role: "patient",
+        category: "hospital",
+        name: "",
+        clientCode: "",
+        emailKept: false,
+        questionnaireType: "adult",
+        lifeContext: "home",
+      },
+    ],
+  });
+  assert.equal(adminCreated.status, 200, adminCreated.body.error);
+
+  const store = JSON.parse(fs.readFileSync(storePath, "utf8"));
+  const codes = ["hospital-auto-1", "hospital-auto-2", "hospital-auto-3", "hospital-auto-admin"].map((id) => {
+    const user = store.users.find((entry) => entry.id === id);
+    assert.ok(user, id);
+    assert.equal(user.category, "hospital");
+    assert.match(user.clientCode, /^MHF-\d{4,}$/);
+    assert.equal(user.name, user.clientCode);
+    return user.clientCode;
+  });
+  assert.equal(new Set(codes).size, codes.length);
+  assert.equal(codes.includes("MHF-0142"), false);
+  assert.equal(codes.includes("MHF-0200"), false);
+  const original = store.users.find((user) => user.id === "hospital-granted");
+  assert.equal(original.clientCode, "MHF-0142");
+  const privatePatient = store.users.find((user) => user.id === "private-new");
+  assert.equal(privatePatient.clientCode, "");
+  const item = store.assessments.items.find((entry) => entry.id === "assessment-auto-2");
+  assert.equal(item.summary.clientCode, codes[1]);
+  assert.equal(item.demographics.clientCode, codes[1]);
+  assert.equal(item.summary.patientName, codes[1]);
+});
+
 test("links expire after completion and therapists can be reset", async () => {
   const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
   const prepared = await handleRequest({
