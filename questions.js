@@ -255,6 +255,9 @@ const QUESTIONNAIRE_UI = {
       "If you tick the workplace box, a letter may include functional suggestions only, not your raw answers. Leave it blank and your care with Soulful Sensory OT continues.",
     consentPrivacyNote:
       "Information you share will be stored. Your results will be sent to Soulful Sensory OT, and only shared with others with given consent.",
+    privacyNoticeTitle: "Privacy notice",
+    privacyNoticeConsent:
+      "I have read this privacy notice. By ticking this box and answering the questionnaire, I agree that Soulful Sensory OT may process this information as described.",
     consentAgeLabel: "Your age",
     consentAgeLabelParent: "Your child’s age",
     consentAgeRequired: "Please enter an age before you continue.",
@@ -1275,6 +1278,9 @@ const QUESTIONNAIRE_UI = {
       "As jy die werkplekkassie merk, mag ’n brief slegs funksionele voorstelle bevat, nie jou rou antwoorde nie. Los dit oop en jou sorg by Soulful Sensory OT gaan voort.",
     consentPrivacyNote:
       "Inligting wat jy deel, word gestoor. Jou resultate word aan Soulful Sensory OT gestuur, en slegs met ander gedeel met gegewe toestemming.",
+    privacyNoticeTitle: "Privaatheidskennisgewing",
+    privacyNoticeConsent:
+      "Ek het hierdie privaatheidskennisgewing gelees. Deur hierdie kassie te merk en die vraelys te beantwoord, stem ek in dat Soulful Sensory OT hierdie inligting mag verwerk soos hier beskryf.",
     consentAgeLabel: "Jou ouderdom",
     consentAgeLabelParent: "Jou kind se ouderdom",
     consentAgeRequired: "Voer asseblief ’n ouderdom in voordat jy voortgaan.",
@@ -2051,7 +2057,7 @@ const RESPONDENT_OPTIONS = {
   couple: { labelKey: "couple", descKey: "coupleDesc" },
 };
 
-const CONSENT_NOTICE_VERSION = "2026-10-01";
+const CONSENT_NOTICE_VERSION = "2026-12-17";
 
 const CONSENT_COPY = {
   en: {
@@ -2240,14 +2246,44 @@ const CONSENT_COPY = {
   },
 };
 
+function privacyPracticeDetails() {
+  const cfg = typeof APP_CONFIG !== "undefined" ? APP_CONFIG : {};
+  const town = "George";
+  const given = String(cfg.practiceAddress || "").trim();
+  const address =
+    given && given.toLowerCase() !== town.toLowerCase() ? given : `[PRACTICE STREET ADDRESS], ${town}`;
+  return {
+    practice: cfg.practiceName || "Soulful Sensory OT",
+    officer: cfg.informationOfficer || "[INFORMATION OFFICER NAME]",
+    email: cfg.informationOfficerEmail || "[INFORMATION OFFICER EMAIL]",
+    phone: cfg.adminPhone || "[INFORMATION OFFICER PHONE]",
+    address,
+    hpcsa: "[HPCSA REGISTRATION NUMBER]",
+  };
+}
+
 function getPrivacyNoticeParagraphs(language = "en") {
-  return language === "af"
-    ? [
-        "Inligting wat jy deel, word gestoor. Jou resultate word aan Soulful Sensory OT gestuur, en slegs met ander gedeel met gegewe toestemming.",
-      ]
-    : [
-        "Information you share will be stored. Your results will be sent to Soulful Sensory OT, and only shared with others with given consent.",
-      ];
+  const who = privacyPracticeDetails();
+  if (language === "af") {
+    return [
+      `${who.practice} is die praktyk van ${who.officer}, ’n arbeidsterapeut in George (HPCSA ${who.hpcsa}). Hierdie kennisgewing verduidelik wat met die inligting gebeur wat jy in hierdie vraelys deel, kragtens die Wet op die Beskerming van Persoonlike Inligting (POPIA).`,
+      "Wat ons versamel: jou antwoorde op die sensoriese vrae, en die besonderhede wat jy invul, soos ’n naam, ouderdom en e-posadres. Vir ’n hospitaalpasiënt stoor ons ’n kliëntkode (byvoorbeeld MHF-0142) in plaas van ’n naam. Die hospitaalpasiënt hoef nie ’n naam op die vraelys te sit nie.",
+      "Hoekom: sodat jou arbeidsterapeut sensoriese patrone kan verstaan en ’n kliniese rekord van hierdie sifting kan hou. Hierdie vraelys is ’n siftingsinstrument. Dit is nie ’n diagnose nie, en om dit te voltooi begin nie op sigself terapie nie.",
+      "Wie dit sien: die arbeidsterapeut wat vir jou sorg verantwoordelik is. ’n Privaat pasiënt se rekord is sigbaar vir die praktykadmin. ’n Hospitaalpasiënt se rekord gebruik ’n kliëntkode en is slegs sigbaar vir die terapeute wat die admin toegeken het, insluitend die terapeut wat die rekord geskep het. Ons verkoop nie hierdie inligting nie. Bevindinge word net met iemand anders gedeel as jy ’n delingskassie merk, as die wet dit vereis, of om iemand se veiligheid te beskerm.",
+      "Hoe lank: ’n volwassene se rekord word minstens ses jaar ná die laaste kontak gehou. ’n Kind se rekord word gehou tot minstens ouderdom 21. Daarna word dit uitgevee, tensy die wet sê dit moet langer bly.",
+      "Jou keuse: jy mag enige tyd stop. As jy die kassie hieronder merk en die vraelys beantwoord, stem jy in dat Soulful Sensory OT hierdie inligting mag verwerk soos hier beskryf. Jy kan ’n afskrif, ’n regstelling of uitvee vra, of beswaar maak, deur die inligtingsbeampte te kontak. Sommige inligting moet dalk bly vir die tydperk hierbo.",
+      `Kontak die inligtingsbeampte: ${who.officer}, ${who.email}, ${who.phone}. Praktiekadres: ${who.address}. Jy kan ook by die Inligtingsreguleerder kla by https://inforegulator.org.za of enquiries@inforegulator.org.za.`,
+    ];
+  }
+  return [
+    `${who.practice} is the practice of ${who.officer}, an occupational therapist in George (HPCSA ${who.hpcsa}). This notice explains what happens to the information you share in this questionnaire, under South Africa’s Protection of Personal Information Act (POPIA).`,
+    "What we collect: your answers to the sensory questions, and the details you type in, such as a name, age, and email address. For a hospital patient we store a client code (for example MHF-0142) instead of a name. A hospital patient does not put their name on the questionnaire.",
+    "Why: so your occupational therapist can understand sensory patterns and keep a clinical record of this screening. This questionnaire is a screening tool. It is not a diagnosis, and completing it does not by itself start therapy.",
+    "Who sees it: the occupational therapist responsible for your care. A private patient’s record is visible to the practice admin. A hospital patient’s record uses a client code and is visible only to the therapists the admin has assigned, including the therapist who created the record. We do not sell this information. Findings are shared with anyone else only if you tick a sharing box, if the law requires it, or to protect someone’s safety.",
+    "How long we keep it: an adult’s record is kept for at least six years after the last contact. A child’s record is kept until at least the age of 21. After that it is deleted, unless the law says it must be kept longer.",
+    "Your choice: you can stop at any time. Ticking the box below and answering the questionnaire means you agree that Soulful Sensory OT may process this information as described. You can ask for a copy, a correction, or deletion, or object to processing, by contacting the information officer. Some information may need to stay for the period above.",
+    `Contact the information officer: ${who.officer}, ${who.email}, ${who.phone}. Practice address: ${who.address}. You can also complain to the Information Regulator at https://inforegulator.org.za or enquiries@inforegulator.org.za.`,
+  ];
 }
 
 const DEMOGRAPHIC_COPY = {

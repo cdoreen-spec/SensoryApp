@@ -179,8 +179,10 @@ async function handleApi(req, res, url) {
     return;
   }
   const requestHost = String(req.headers.host || "").split(":")[0].toLowerCase();
+  const forwarded = req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "";
   const result = await handleRequest(payload, {
     origin: forwardedOrigin(req),
+    clientIp: String(forwarded).split(",")[0].trim(),
     allowSignInPreview: requestHost === "localhost" || requestHost === "127.0.0.1" || requestHost === "::1",
   });
   if (payload.action === "sendEmail" || result.status >= 400) {

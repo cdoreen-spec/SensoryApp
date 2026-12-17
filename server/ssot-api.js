@@ -143,6 +143,101 @@ function publicUser(user) {
   };
 }
 
+/** The signed-in patient can fill their own questionnaire. Answers stay with staff. */
+function patientFacingUser(state, user) {
+  const pub = publicUser(withCreatorName(state, user));
+  if (!pub) return null;
+  pub.notes = "";
+  pub.phone = "";
+  pub.grantedTherapistIds = [];
+  pub.createdByEmail = "";
+  return pub;
+}
+
+function patientFacingSnapshot(state, user) {
+  const items = (state.assessments?.items || []).filter((item) => {
+    if (!item) return false;
+    const owns = item.patientUserId === user.id || item.id === user.assessmentId;
+    return owns && !isCompleteAssessment(item);
+  });
+  const sessions = {};
+  for (const [id, session] of Object.entries(state.coupleSessions?.sessions || {})) {
+    if (!session) continue;
+    const owns = session.patientUserId === user.id || items.some((item) => item.coupleId === id);
+    if (!owns) continue;
+    const partners = {};
+    for (const key of ["a", "b"]) {
+      const slot = session.partners?.[key];
+      if (!slot) continue;
+      partners[key] =
+        slot.status === "complete"
+          ? { status: slot.status, label: slot.label || "", completedAt: slot.completedAt || null }
+          : slot;
+    }
+    sessions[id] = { ...session, partners };
+  }
+  return {
+    users: [patientFacingUser(state, user)],
+    assessments: { version: 1, items },
+    coupleSessions: { version: 1, sessions },
+    payments: { version: 1, currency: state.payments?.currency || "ZAR", items: [] },
+    settings: {},
+    replace: false,
+  };
+}
+
+/** Enough to open the sign-in gate for this link. No record and no answers. */
+function linkPreviewUser(user) {
+  const hospital = patientCategory(user) === "hospital";
+  return {
+    id: user.id,
+    name: hospital ? user.clientCode || "" : user.name || "",
+    firstName: hospital ? "" : user.firstName || "",
+    surname: hospital ? "" : user.surname || "",
+    email: hospital && user.emailKept !== true ? "" : user.email || "",
+    role: user.role,
+    status: user.status,
+    phone: "",
+    notes: "",
+    questionnaireType: user.questionnaireType || "",
+    lifeContext: user.lifeContext || "",
+    expiresAt: user.expiresAt || null,
+    inviteToken: user.inviteToken || "",
+    clientCode: hospital ? user.clientCode || "" : "",
+    category: patientCategory(user),
+    reportVisibility: user.reportVisibility || "",
+    emailKept: user.emailKept === true,
+    assessmentId: user.assessmentId || null,
+    age: user.age || "",
+    screeningCompletedAt: null,
+    linkConsumedAt: null,
+    grantedTherapistIds: [],
+  };
+}
+
+function inviteLinkProblem(user) {
+  if (!user || user.role !== ROLES.patient) {
+    return { status: 401, error: "This questionnaire link is not valid." };
+  }
+  if (user.status !== STATUS.active) {
+    return { status: 403, error: "This account is not active." };
+  }
+  if (user.screeningCompletedAt || user.linkConsumedAt) {
+    return { status: 403, error: "This questionnaire link has already been used." };
+  }
+  const expires = Date.parse(user.expiresAt || "") || 0;
+  if (expires && expires < Date.now()) {
+    return { status: 403, error: "This questionnaire invitation has expired." };
+  }
+  return null;
+}
+
+function findUserByInviteToken(state, token) {
+  const inviteToken = String(token || "").trim();
+  if (!inviteToken) return null;
+  return (state.users || []).find((entry) => entry.inviteToken && entry.inviteToken === inviteToken) || null;
+}
+
 function adminEmail() {
   return normalizeEmail(process.env.ADMIN_EMAIL || "soulfulsensoryot@gmail.com");
 }
@@ -1381,10 +1476,9 @@ async function handleLogin(state, body, origin) {
     if (byCode.length) candidates = byCode;
   }
   if (inviteToken) {
-    const invited = (state.users || []).find((entry) => entry.inviteToken && entry.inviteToken === inviteToken);
-    if (!invited || invited.role !== ROLES.patient) {
-      return json(401, { ok: false, error: "This questionnaire link is not valid." });
-    }
+    const invited = findUserByInviteToken(state, inviteToken);
+    const problem = inviteLinkProblem(invited);
+    if (problem) return json(problem.status, { ok: false, error: problem.error });
     if (!inviteUsernameMatches(invited, body.email)) {
       return json(401, {
         ok: false,
@@ -1393,10 +1487,6 @@ async function handleLogin(state, body, origin) {
             ? "Use the client code and password sent for this questionnaire."
             : "Use the email and password sent for this questionnaire.",
       });
-    }
-    const expires = Date.parse(invited.expiresAt || "") || 0;
-    if (expires && expires < Date.now()) {
-      return json(403, { ok: false, error: "This questionnaire invitation has expired." });
     }
     if (!passwordMatches(password, invited.salt, invited.passwordHash)) {
       const otherMatch = state.users.some(
@@ -1443,26 +1533,15 @@ async function handleLogin(state, body, origin) {
   user.updatedAt = user.lastLoginAt;
   const token = issueSession(state, user);
   await saveState(state);
-  const snapshot = isStaff(user) ? staffSnapshot(state, user) : patientSnapshot(state, user);
-  return json(200, { ok: true, token, user: publicUser(user), ...snapshot });
+  const snapshot = isStaff(user) ? staffSnapshot(state, user) : patientFacingSnapshot(state, user);
+  const safeUser = isStaff(user) ? publicUser(user) : patientFacingUser(state, user);
+  return json(200, { ok: true, token, user: safeUser, ...snapshot });
 }
 
 async function handleLoginWithInvite(state, body) {
-  const inviteToken = String(body.inviteToken || "").trim();
-  const user = (state.users || []).find((entry) => entry.inviteToken && entry.inviteToken === inviteToken);
-  if (!user || user.role !== ROLES.patient) {
-    return json(401, { ok: false, error: "This questionnaire link is not valid." });
-  }
-  if (user.status !== STATUS.active) {
-    return json(403, { ok: false, error: "This account is not active." });
-  }
-  if (user.screeningCompletedAt || user.linkConsumedAt) {
-    return json(403, { ok: false, error: "This questionnaire link has already been used." });
-  }
-  const expires = Date.parse(user.expiresAt || "") || 0;
-  if (expires && expires < Date.now()) {
-    return json(403, { ok: false, error: "This questionnaire invitation has expired." });
-  }
+  const user = findUserByInviteToken(state, body.inviteToken);
+  const problem = inviteLinkProblem(user);
+  if (problem) return json(problem.status, { ok: false, error: problem.error });
   const hospital = patientCategory(user) === "hospital";
   if (!hospital || user.linkPasswordIssuedAt) {
     return json(401, {
@@ -1478,7 +1557,7 @@ async function handleLoginWithInvite(state, body) {
   user.updatedAt = user.lastLoginAt;
   const token = issueSession(state, user);
   await saveState(state);
-  return json(200, { ok: true, token, user: publicUser(user), ...patientSnapshot(state, user) });
+  return json(200, { ok: true, token, user: patientFacingUser(state, user), ...patientFacingSnapshot(state, user) });
 }
 
 async function handleRegister(state, body) {
@@ -1547,12 +1626,32 @@ async function handleHydrate(state, body) {
     return json(200, { ok: true, ...staffSnapshot(state, sessionUser) });
   }
   if (sessionUser && sessionUser.role === ROLES.patient) {
-    return json(200, { ok: true, ...patientSnapshot(state, sessionUser) });
+    return json(200, { ok: true, ...patientFacingSnapshot(state, sessionUser) });
   }
   const inviteToken = String(body.inviteToken || "").trim();
   if (inviteToken) {
-    const user = state.users.find((entry) => entry.inviteToken && entry.inviteToken === inviteToken);
-    if (user) return json(200, { ok: true, ...patientSnapshot(state, user) });
+    const user = findUserByInviteToken(state, inviteToken);
+    const problem = inviteLinkProblem(user);
+    if (problem) {
+      return json(problem.status, {
+        ok: false,
+        error: problem.error,
+        users: [],
+        assessments: { version: 1, items: [] },
+        coupleSessions: { version: 1, sessions: {} },
+        replace: false,
+      });
+    }
+    return json(200, {
+      ok: true,
+      linkOnly: true,
+      users: [linkPreviewUser(user)],
+      assessments: { version: 1, items: [] },
+      coupleSessions: { version: 1, sessions: {} },
+      payments: { version: 1, currency: "ZAR", items: [] },
+      settings: {},
+      replace: false,
+    });
   }
   const resetToken = String(body.resetToken || "").trim();
   if (resetToken) {
@@ -1620,45 +1719,107 @@ async function handlePush(state, body, origin) {
   await emailNewlyCompleted(beforeAssessments, state.assessments.items, origin, state);
   await emailCombinedCoupleReports(state, origin);
   await saveState(state);
-  return json(200, { ok: true, ...patientSnapshot(state, user) });
+  return json(200, { ok: true, ...patientFacingSnapshot(state, user) });
 }
 
-function summaryRecordsForEmail(state, body) {
+function summaryRecordsForEmail(state, body, sessionUser) {
   const incoming = Array.isArray(body.summaryRecords) ? body.summaryRecords : [];
   return incoming.map((record) => {
     const id = String(record?.id || "").trim();
     const stored = id
       ? (state.assessments?.items || []).find((entry) => entry && entry.id === id)
       : null;
-    if (stored && stored.answers) return stored;
-    return record;
+    if (!stored || !stored.answers) return record;
+    if (sessionUser && sessionUser.role === ROLES.patient && stored.patientUserId !== sessionUser.id) {
+      return record;
+    }
+    if (sessionUser && sessionUser.role === ROLES.therapist) {
+      const patient = (state.users || []).find((entry) => entry.id === stored.patientUserId);
+      if (!canAccessPatient(sessionUser, patient)) return record;
+    }
+    return stored;
   });
 }
 
-async function handleSendEmail(state, body, origin) {
+const EMAIL_KINDS = new Set([
+  "",
+  "invite",
+  "report",
+  "notification",
+  "password-reset",
+  "sign-in-link",
+  "questionnaire-link",
+  "snapshot-invite",
+]);
+const emailRateBuckets = new Map();
+
+function rateLimit(key, limit, windowMs) {
+  const now = Date.now();
+  const recent = (emailRateBuckets.get(key) || []).filter((at) => now - at < windowMs);
+  if (recent.length >= limit) {
+    emailRateBuckets.set(key, recent);
+    return false;
+  }
+  recent.push(now);
+  emailRateBuckets.set(key, recent);
+  return true;
+}
+
+function honeypotTripped(body) {
+  return ["company", "website", "honeypot", "_honey"].some((key) => String(body?.[key] || "").trim());
+}
+
+function clientAddress(options) {
+  return String(options?.clientIp || "unknown").slice(0, 80) || "unknown";
+}
+
+async function handleSendEmail(state, body, origin, options = {}) {
+  if (honeypotTripped(body)) return json(200, { ok: true, sent: false });
+  const ip = clientAddress(options);
+  if (!rateLimit(`email:${ip}`, 12, 15 * 60 * 1000)) {
+    return json(429, { ok: false, error: "Too many emails were requested. Please wait a few minutes and try again." });
+  }
   const to = normalizeEmail(body.to);
+  const kind = String(body.kind || "").trim();
+  if (!EMAIL_KINDS.has(kind)) return json(400, { ok: false, error: "This email could not be sent." });
+  if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+    return json(400, { ok: false, error: "This email is missing a recipient." });
+  }
+  const subject = String(body.subject || "").trim();
+  const message = String(body.message || "");
+  if (!subject || subject.length > 180) {
+    return json(400, { ok: false, error: "This email needs a shorter subject." });
+  }
+  if (message.length > 20000) {
+    return json(400, { ok: false, error: "This email is too long to send." });
+  }
+
   const clinician = clinicianEmail();
   const practice = practiceNotifyEmail();
   const sessionUser = getSessionUser(state, body.sessionToken);
-  const inviteUser = String(body.inviteToken || "").trim()
-    ? state.users.find((entry) => entry.inviteToken === String(body.inviteToken).trim())
-    : null;
+  const practiceInbox = to === clinician || to === practice;
 
   let allowed = false;
   if (sessionUser && isStaff(sessionUser)) allowed = true;
-  else if ((to === clinician || to === practice) && (body.kind === "report" || (sessionUser && sessionUser.role === ROLES.patient) || inviteUser)) {
+  else if (
+    sessionUser &&
+    sessionUser.role === ROLES.patient &&
+    practiceInbox &&
+    (kind === "report" || kind === "notification" || kind === "")
+  ) {
     allowed = true;
-  }
-  else if (body.kind === "password-reset" || body.kind === "sign-in-link") {
+  } else if (kind === "password-reset" || kind === "sign-in-link") {
     const target =
       state.users.find((entry) => entry.email === to && entry.role !== ROLES.patient) ||
       state.users.find((entry) => entry.email === to);
     allowed = canReceivePasswordReset(target);
     if (!allowed) return json(200, { ok: true, sent: false }, origin);
+    if (!rateLimit(`email-to:${to}`, 5, 60 * 60 * 1000)) {
+      return json(429, { ok: false, error: "Too many emails were requested. Please wait a few minutes and try again." });
+    }
   }
 
   if (!allowed) return json(401, { ok: false, error: "You are not allowed to send this email." }, origin);
-  if (!to) return json(400, { ok: false, error: "This email is missing a recipient." }, origin);
 
   const result = await sendGmail({
     to,
@@ -1677,12 +1838,17 @@ async function handleSendEmail(state, body, origin) {
     password: body.password,
     intro: body.intro,
     sections: rewriteReportSections(body.sections, origin),
-    summaryRecords: summaryRecordsForEmail(state, body),
+    summaryRecords: summaryRecordsForEmail(state, body, sessionUser),
   });
   return json(200, { ok: true, ...result });
 }
 
-async function handleRequestPasswordReset(state, body, origin) {
+async function handleRequestPasswordReset(state, body, origin, options = {}) {
+  if (honeypotTripped(body)) return json(200, { ok: true, sent: false });
+  const ip = clientAddress(options);
+  if (!rateLimit(`reset:${ip}`, 8, 15 * 60 * 1000)) {
+    return json(429, { ok: false, error: "Too many emails were requested. Please wait a few minutes and try again." });
+  }
   const email = normalizeEmail(body.email);
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return json(400, { ok: false, error: "Please enter a valid email address." });
@@ -1692,6 +1858,9 @@ async function handleRequestPasswordReset(state, body, origin) {
     state.users.find((entry) => entry.email === email);
   if (!canReceivePasswordReset(user)) {
     return json(200, { ok: true, sent: false });
+  }
+  if (!rateLimit(`reset-to:${email}`, 5, 60 * 60 * 1000)) {
+    return json(429, { ok: false, error: "Too many emails were requested. Please wait a few minutes and try again." });
   }
   const token = crypto.randomBytes(32).toString("hex");
   user.resetTokenHash = hashResetToken(token);
@@ -1772,6 +1941,10 @@ async function handlePeekReset(state, body) {
 }
 
 async function handleRequestSignInLink(state, body, origin, options = {}) {
+  if (honeypotTripped(body)) return json(200, { ok: true, sent: false });
+  if (!rateLimit(`signin:${clientAddress(options)}`, 8, 15 * 60 * 1000)) {
+    return json(429, { ok: false, error: "Too many emails were requested. Please wait a few minutes and try again." });
+  }
   const email = normalizeEmail(body.email);
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return json(400, { ok: false, error: "Please enter a valid email address." });
@@ -2206,8 +2379,8 @@ async function handleStartInSession(state, body) {
   return json(200, {
     ok: true,
     token,
-    user: publicUser(patient),
-    ...patientSnapshot(state, patient),
+    user: patientFacingUser(state, patient),
+    ...patientFacingSnapshot(state, patient),
     replace: true,
   });
 }
@@ -2250,9 +2423,13 @@ function snapshotPublicUrl(origin) {
   return base ? `${base}/snapshot/` : "/snapshot/";
 }
 
-async function handleSendSnapshotGroup(state, body, origin) {
+async function handleSendSnapshotGroup(state, body, origin, options = {}) {
   const { actor, error } = requireStaff(state, body.sessionToken);
   if (error) return error;
+  if (honeypotTripped(body)) return json(200, { ok: true, sent: 0, failed: 0, total: 0 });
+  if (!rateLimit(`snapshot:${actor.id}`, 4, 15 * 60 * 1000)) {
+    return json(429, { ok: false, error: "Too many emails were requested. Please wait a few minutes and try again." });
+  }
   const addresses = parseAddressList(body.addresses);
   if (!addresses.length) {
     return json(400, { ok: false, error: "Enter at least one email address, separated by a comma or a new line." });
@@ -2357,7 +2534,7 @@ async function handleRequest(body, options) {
   return enqueueRequest(() => handleRequestUnlocked(body, options));
 }
 
-async function handleRequestUnlocked(body, { origin, allowSignInPreview } = {}) {
+async function handleRequestUnlocked(body, { origin, allowSignInPreview, clientIp } = {}) {
   const finish = (result) => {
     const fromEnv = String(process.env.APP_ORIGIN || "").trim().replace(/\/$/, "");
     const published = fromEnv || String(origin || "").trim().replace(/\/$/, "");
@@ -2393,7 +2570,7 @@ async function handleRequestUnlocked(body, { origin, allowSignInPreview } = {}) 
     if (action === "setPatientAccess") return finish(await handleSetPatientAccess(state, body));
     if (action === "prepareQuestionnaireLink") return finish(await handlePrepareLink(state, body, origin));
     if (action === "sendQuestionnaireLink") return finish(await handleSendQuestionnaireLink(state, body, origin));
-    if (action === "sendSnapshotGroup") return finish(await handleSendSnapshotGroup(state, body, origin));
+    if (action === "sendSnapshotGroup") return finish(await handleSendSnapshotGroup(state, body, origin, { clientIp }));
     if (action === "startInSession") return finish(await handleStartInSession(state, body));
     if (action === "endInSession") return finish(await handleEndInSession(state, body));
     if (action === "recordActivity") return finish(await handleRecordActivity(state, body));
@@ -2401,12 +2578,12 @@ async function handleRequestUnlocked(body, { origin, allowSignInPreview } = {}) 
     if (action === "register") return finish(await handleRegister(state, body));
     if (action === "hydrate") return finish(await handleHydrate(state, body));
     if (action === "push") return finish(await handlePush(state, body, origin));
-    if (action === "sendEmail") return finish(await handleSendEmail(state, body, origin));
+    if (action === "sendEmail") return finish(await handleSendEmail(state, body, origin, { clientIp }));
     if (action === "requestPasswordReset") {
-      return finish(await handleRequestPasswordReset(state, body, origin));
+      return finish(await handleRequestPasswordReset(state, body, origin, { clientIp }));
     }
     if (action === "requestSignInLink") {
-      return finish(await handleRequestSignInLink(state, body, origin, { allowSignInPreview }));
+      return finish(await handleRequestSignInLink(state, body, origin, { allowSignInPreview, clientIp }));
     }
     if (action === "completeSignInLink") return finish(await handleCompleteSignInLink(state, body));
     if (action === "peekReset") return finish(await handlePeekReset(state, body));
@@ -2455,7 +2632,9 @@ async function netlifyHandler(event) {
     };
   }
   const origin = event.headers?.origin || event.headers?.Origin || "";
-  const result = await handleRequest(payload, { origin });
+  const forwarded = event.headers?.["x-nf-client-connection-ip"] || event.headers?.["client-ip"] || event.headers?.["x-forwarded-for"] || "";
+  const clientIp = String(forwarded).split(",")[0].trim();
+  const result = await handleRequest(payload, { origin, clientIp });
   return {
     statusCode: result.status,
     headers: { ...CORS_HEADERS, "Content-Type": "application/json" },

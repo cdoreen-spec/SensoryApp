@@ -17,6 +17,7 @@ const state = {
   coupleHubNotice: null,
   coupleImportText: "",
   consent: [],
+  privacyNoticeAccepted: false,
   consentAge: "",
   childAssent: "",
   childAgreed: false,
@@ -2293,6 +2294,7 @@ function startCouplePartnerQuestionnaire(partner) {
 
   markCouplePartnerInProgress(partner);
   state.consent = getConsentItems(state.language, "couple").map(() => false);
+  state.privacyNoticeAccepted = false;
   state.sharingConsent = createEmptySharingConsent(state.language, "couple", null);
   state.demographics = {
     name: slot.label || "",
@@ -3224,6 +3226,7 @@ function exitArchivedReport() {
   state.respondent = null;
   state.lifeContext = null;
   state.consent = [];
+  state.privacyNoticeAccepted = false;
   state.sharingConsent = { parents: false, school: false, treatingTeam: false };
   state.demographics = { name: "", age: "", email: "", occupation: "", parentName: "", partnerName: "" };
   state.completedAt = null;
@@ -3964,7 +3967,36 @@ function continueInviteSession() {
   state.showIntroModal = false;
 }
 
+function clearScreeningMemory() {
+  state.answers = emptyAnswers();
+  state.consent = [];
+  state.privacyNoticeAccepted = false;
+  state.consentAge = "";
+  state.childAssent = "";
+  state.childAgreed = false;
+  state.parentInvolved = "";
+  state.consentAcceptedAt = null;
+  state.sharingConsent = { parents: false, school: false, treatingTeam: false };
+  state.demographics = { name: "", age: "", email: "", occupation: "", parentName: "", partnerName: "" };
+  state.completedAt = null;
+  state.sensoryChange = "";
+  state.idealSaturday = "";
+  state.coupleWork = emptyCoupleWork();
+  state.contactPreference = null;
+  state.viewingArchivedId = null;
+  state.inProgressAssessmentId = null;
+  state.archiveReadOnly = false;
+  state.reportViewMode = null;
+  state.sampleReportPreview = false;
+  state.therapistInsights = "";
+}
+
 function handleLogout() {
+  const keepInvite = isPatientInvite() ? state.pendingInviteToken || "" : "";
+  if (typeof SsotBackend !== "undefined" && SsotBackend.clearPatientDevice) {
+    SsotBackend.clearPatientDevice({ keepInviteToken: keepInvite });
+  }
+  clearScreeningMemory();
   if (typeof Auth !== "undefined") Auth.logoutUser();
   state.adminPreview = "admin";
   state.clinicianUnlocked = false;
@@ -4610,6 +4642,7 @@ function buildSensoryDraft() {
     coupleId: state.coupleId || null,
     couplePartner: state.couplePartner || null,
     consent: Array.isArray(state.consent) ? state.consent.map(Boolean) : [],
+    privacyNoticeAccepted: Boolean(state.privacyNoticeAccepted),
     consentAge: state.consentAge || "",
     childAssent: state.childAssent || "",
     childAgreed: Boolean(state.childAgreed),
@@ -4715,6 +4748,7 @@ function applySensoryDraft(draft) {
     state.step = findStepIndex("consent");
   }
   state.consent = Array.isArray(draft.consent) ? draft.consent.map(Boolean) : [];
+  state.privacyNoticeAccepted = Boolean(draft.privacyNoticeAccepted);
   state.consentAge = draft.consentAge || "";
   state.childAssent = draft.childAssent || "";
   state.childAgreed = Boolean(draft.childAgreed);
@@ -4786,6 +4820,7 @@ function resetSensoryQuestionnaireProgress() {
   state.coupleHubNotice = null;
   state.coupleImportText = "";
   state.consent = [];
+  state.privacyNoticeAccepted = false;
   state.sharingConsent = { parents: false, school: false, treatingTeam: false };
   state.demographics = { name: "", age: "", email: "", occupation: "", parentName: "", partnerName: "" };
   state.completedAt = null;
@@ -6579,7 +6614,7 @@ function renderTeenEmailPreview() {
     <div class="dashboard">
       <section class="dashboard__masthead" aria-labelledby="teen-email-preview-heading">
         <div class="dashboard__masthead-media" aria-hidden="true">
-          <img src="assets/outeniqua-trail-hero.png" alt="" class="dashboard__masthead-image" width="1536" height="1024" />
+          <img src="assets/hero/outeniqua-trail-hero-960.webp" alt="" class="dashboard__masthead-image" width="1536" height="1024" decoding="async" />
         </div>
         <div class="dashboard__masthead-veil" aria-hidden="true"></div>
         <div class="dashboard__masthead-inner">
@@ -6800,7 +6835,7 @@ function renderDashboard() {
     <div class="dashboard">
       <section class="dashboard__masthead" aria-labelledby="dashboard-heading">
         <div class="dashboard__masthead-media" aria-hidden="true">
-          <img src="assets/outeniqua-trail-hero.png" alt="" class="dashboard__masthead-image" width="1536" height="1024" />
+          <img src="assets/hero/outeniqua-trail-hero-960.webp" alt="" class="dashboard__masthead-image" width="1536" height="1024" decoding="async" />
         </div>
         <div class="dashboard__masthead-veil" aria-hidden="true"></div>
         <div class="dashboard__masthead-inner">
@@ -8142,6 +8177,7 @@ function hasAllRequiredConsent() {
     state.respondent || "adult",
     state.lifeContext
   ).filter((item) => item.required);
+  if (!state.privacyNoticeAccepted) return false;
   if (!consentItems.every((_, i) => Boolean(state.consent[i]))) return false;
   if (!requiredSharing.every((item) => Boolean(state.sharingConsent?.[item.id]))) return false;
   if (state.respondent === "teen" || state.respondent === "parent") {
@@ -8186,6 +8222,7 @@ function buildConsentRecord() {
     childAssent: state.childAssent || "",
     childAgreed: Boolean(state.childAgreed),
     parentInvolved: state.parentInvolved || "",
+    privacyNoticeAccepted: Boolean(state.privacyNoticeAccepted),
     notice: getPrivacyNoticeParagraphs(language, {
       respondent,
       lifeContext: state.lifeContext,
@@ -8928,35 +8965,40 @@ const HOME_TRAIL_STOPS = [
     side: "left",
     title: "Understand yourself",
     text: "Your sensory patterns and how they shape everyday life.",
-    image: "assets/heading-forest-trail.png",
+    image: "assets/hero/heading-forest-trail-560.webp",
+    imageAvif: "assets/hero/heading-forest-trail-560.avif",
     alt: "A sunlit dirt path through a green forest",
   },
   {
     side: "right",
     title: "Relationships & connection",
     text: "How different sensory needs meet in communication and connection.",
-    image: "assets/couple-intro-trail.png",
+    image: "assets/hero/couple-intro-trail-720.webp",
+    imageAvif: "assets/hero/couple-intro-trail-720.avif",
     alt: "A narrow path through tall grass and wildflowers between two hills",
   },
   {
     side: "left",
     title: "Work & burnout",
     text: "Energy, stress and a work setup that supports you.",
-    image: "assets/profile-adult-work.png",
+    image: "assets/hero/profile-adult-work-800.webp",
+    imageAvif: "assets/hero/profile-adult-work-800.avif",
     alt: "A laptop and a leafy plant on a light wooden desk",
   },
   {
     side: "right",
     title: "School & studying",
     text: "What helps you feel regulated and ready to learn.",
-    image: "assets/profile-teen-school.png",
+    image: "assets/hero/profile-teen-school-800.webp",
+    imageAvif: "assets/hero/profile-teen-school-800.avif",
     alt: "A green backpack beside a stack of books",
   },
   {
     side: "left",
     title: "Attention & focus",
     text: "What supports concentration — and what gets in the way.",
-    image: "assets/heading-home-trail.png",
+    image: "assets/hero/heading-home-trail-560.webp",
+    imageAvif: "assets/hero/heading-home-trail-560.avif",
     alt: "A quiet forest with tall trees and filtered sunlight",
   },
 ];
@@ -8992,7 +9034,10 @@ function renderHomeTrail() {
     return `<li class="home-helps__stop home-helps__stop--${stop.side}">
       <div class="home-helps__layout">
         <figure class="home-helps__photo">
-          <img src="${stop.image}" alt="${escapeHtml(stop.alt)}" width="480" height="640" loading="lazy" decoding="async" />
+          <picture>
+            ${stop.imageAvif ? `<source srcset="${stop.imageAvif}" type="image/avif" />` : ""}
+            <img src="${stop.image}" alt="${escapeHtml(stop.alt)}" width="480" height="640" loading="lazy" decoding="async" />
+          </picture>
         </figure>
         <article class="home-helps__card">
           <div class="home-helps__copy">
@@ -9016,14 +9061,18 @@ function renderHomeTrail() {
   return `<section class="home-helps" aria-labelledby="helps-heading">
     <header class="home-helps__banner">
       <div class="home-helps__banner-media" aria-hidden="true">
-        <img
-          src="assets/home-helps-banner.png"
-          alt=""
-          class="home-helps__banner-image"
-          width="1024"
-          height="639"
-          decoding="async"
-        />
+        <picture>
+          <source srcset="assets/hero/home-helps-banner-800.avif" type="image/avif" />
+          <img
+            src="assets/hero/home-helps-banner-800.webp"
+            alt=""
+            class="home-helps__banner-image"
+            width="1024"
+            height="639"
+            loading="lazy"
+            decoding="async"
+          />
+        </picture>
       </div>
       <div class="home-helps__banner-veil" aria-hidden="true"></div>
       <div class="home-helps__banner-copy">
@@ -9182,7 +9231,7 @@ function renderHome() {
           </div>
         </div>
         <div class="home-hero__content">
-          <img src="assets/logo.png" alt="Soulful Sensory OT logo" class="home-hero__logo" width="120" height="120" />
+          <img src="assets/hero/logo-240.webp" alt="Soulful Sensory OT logo" class="home-hero__logo" width="120" height="120" />
           <p class="home-hero__eyebrow">Occupational Therapy Services</p>
           <h1 id="home-brand" class="home-hero__brand">Soulful Sensory OT</h1>
           ${
@@ -9251,7 +9300,7 @@ function renderHome() {
           </div>
         </div>
         <div class="home-contact__content">
-          <img src="assets/logo.png" alt="Soulful Sensory OT logo" class="home-hero__logo home-contact__logo" width="120" height="120" />
+          <img src="assets/hero/logo-240.webp" alt="Soulful Sensory OT logo" class="home-hero__logo home-contact__logo" width="120" height="120" loading="lazy" decoding="async" />
           <p class="home-contact__eyebrow">Contact</p>
           <h2 id="contact-heading" class="home-contact__title">Get in touch</h2>
           <p class="home-contact__name">Cayley Alberts</p>
@@ -11749,7 +11798,14 @@ function renderConsent() {
       <h2 class="step-title">${escapeHtml(copy.consent)}</h2>
       <p class="step-desc">${escapeHtml(consentDesc)}</p>
       ${gateNotice("top")}
-      <p class="consent-privacy-note">${escapeHtml(copy.consentPrivacyNote)}</p>
+      <section class="privacy-notice" aria-label="${escapeHtml(copy.privacyNoticeTitle || "Privacy notice")}">
+        <h3 class="consent-subheading">${escapeHtml(copy.privacyNoticeTitle || "Privacy notice")}</h3>
+        ${getPrivacyNoticeParagraphs(state.language).map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join("")}
+        <label class="consent-item">
+          <input type="checkbox" data-privacy-notice ${state.privacyNoticeAccepted ? "checked" : ""} />
+          <span>${escapeHtml(copy.privacyNoticeConsent || copy.consentPrivacyNote)}</span>
+        </label>
+      </section>
       ${ageField}
       ${teenParent}
       ${parentAssent}
@@ -19130,6 +19186,25 @@ function bindEvents() {
       return;
     }
 
+    if (e.target.matches("[data-privacy-notice]")) {
+      state.privacyNoticeAccepted = Boolean(e.target.checked);
+      state.consentAcceptedAt = null;
+      state.error = null;
+      saveSensoryDraft();
+      const nextBtn = app.querySelector('[data-action="next"]');
+      const disclaimers = app.querySelectorAll("[data-consent-disclaimer]");
+      const canContinue = hasAllRequiredConsent();
+      if (nextBtn) {
+        nextBtn.disabled = !canContinue;
+        nextBtn.setAttribute("aria-disabled", canContinue ? "false" : "true");
+        nextBtn.title = canContinue ? "" : currentUi().requiredConsent;
+      }
+      disclaimers.forEach((disclaimer) => {
+        disclaimer.hidden = canContinue;
+      });
+      return;
+    }
+
     if (e.target.matches("[data-consent]")) {
       const index = Number(e.target.dataset.consent);
       const consentItems = getConsentItems(state.language, state.respondent || "adult");
@@ -19948,7 +20023,41 @@ window.addEventListener("pagehide", () => {
   if (typeof SsotBackend !== "undefined") SsotBackend.flush().catch(() => {});
 });
 
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      resolve();
+      return;
+    }
+    const el = document.createElement("script");
+    el.src = src;
+    el.async = false;
+    el.onload = () => resolve();
+    el.onerror = () => reject(new Error(`Could not load ${src}`));
+    document.body.appendChild(el);
+  });
+}
+
+function loadDeferredAppScripts() {
+  const start = () => {
+    loadScript("scoring.js?v=20261217a").catch((err) => console.error("Could not load scoring:", err));
+    loadScript("vendor/qrcode.js?v=20261217a").catch((err) => console.error("Could not load the QR code:", err));
+    loadScript("test-lab.js?v=20261217a").catch((err) => console.error("Could not load the test lab:", err));
+  };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(start, { timeout: 1500 });
+  else setTimeout(start, 1);
+}
+
 async function bootApp() {
+  const needsScoringFirst = Boolean(state.pendingReportId || state._openSamplePreviewOnBoot);
+  if (needsScoringFirst) {
+    try {
+      await loadScript("scoring.js?v=20261217a");
+    } catch (err) {
+      console.error("Could not load scoring:", err);
+    }
+  }
   if (typeof SsotBackend !== "undefined") {
     try {
       await SsotBackend.hydrate();
@@ -20053,6 +20162,11 @@ async function bootApp() {
   openCoupleMergeFromLocation();
   if (typeof Hospital !== "undefined" && Hospital.resumeKiosk && !state.snapshotPreview) Hospital.resumeKiosk();
   render();
+  if (!needsScoringFirst) loadDeferredAppScripts();
+  else {
+    loadScript("vendor/qrcode.js?v=20261217a").catch(() => {});
+    loadScript("test-lab.js?v=20261217a").catch(() => {});
+  }
   if (state.snapshotPreview) {
     document.querySelector(".snapshot-tools")?.scrollIntoView({ block: "center" });
   }

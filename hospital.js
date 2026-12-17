@@ -237,6 +237,7 @@ const Hospital = (() => {
       }
     }
     if (typeof SsotBackend !== "undefined" && SsotBackend.wipeLocalClinical) SsotBackend.wipeLocalClinical();
+    if (typeof clearScreeningMemory === "function") clearScreeningMemory();
     if (typeof Auth !== "undefined" && Auth.logoutUser) Auth.logoutUser();
     state.view = "login";
     state.step = 0;

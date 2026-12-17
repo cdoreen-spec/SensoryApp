@@ -15,7 +15,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Source+Sans+3:wght@300;400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261208a" />
+  <link rel="preload" as="image" href="assets/hero/outeniqua-trail-hero-640.avif" type="image/avif" media="(max-width: 720px)" fetchpriority="high" />
+  <link rel="preload" as="image" href="assets/hero/outeniqua-trail-hero-960.avif" type="image/avif" media="(min-width: 721px) and (max-width: 1399px)" fetchpriority="high" />
+  <link rel="preload" as="image" href="assets/hero/outeniqua-trail-hero-1536.avif" type="image/avif" media="(min-width: 1400px)" fetchpriority="high" />
+  <link rel="stylesheet" href="styles.css?v=20261217a" />
 </head>
 <body>
   <div class="page-bg" aria-hidden="true">
@@ -29,7 +32,7 @@
     <div id="preview-bar" class="preview-bar" hidden></div>
     <div class="site-header__row">
       <div class="brand">
-        <img src="assets/logo.png" alt="Soulful Sensory OT logo" class="brand-logo" width="52" height="52" />
+        <img src="assets/hero/logo-240.webp" alt="Soulful Sensory OT logo" class="brand-logo" width="52" height="52" />
         <div class="brand-text">
           <p class="brand-name">Soulful Sensory OT</p>
           <p id="brand-tagline" class="brand-tagline">Occupational Therapy Services</p>
@@ -40,14 +43,14 @@
   </header>
 
   <div class="print-brand print-brand--header" aria-hidden="true">
-    <img src="assets/logo.png" alt="" class="print-brand__logo" width="40" height="40" />
+    <img src="assets/hero/logo-240.webp" alt="" class="print-brand__logo" width="40" height="40" />
     <div class="print-brand__text">
       <p class="print-brand__name">Soulful Sensory OT</p>
       <p id="print-brand-tagline" class="print-brand__tag">Occupational Therapy Services</p>
     </div>
   </div>
   <div class="print-brand print-brand--footer" aria-hidden="true">
-    <img src="assets/logo.png" alt="" class="print-brand__footer-logo" width="28" height="28" />
+    <img src="assets/hero/logo-240.webp" alt="" class="print-brand__footer-logo" width="28" height="28" />
     <span class="print-brand__footer-mark">SoulfulSensoryOT</span>
   </div>
 
@@ -56,7 +59,24 @@
     <button type="button" class="btn btn-secondary btn--compact" data-action="end-kiosk">Hand the device back</button>
   </div>
 
-  <main id="app" class="app"></main>
+  <main id="app" class="app">
+    <div class="home">
+      <section class="home-hero" aria-labelledby="home-brand">
+        <div class="home-hero__atmosphere" aria-hidden="true">
+          <div class="home-hero__sunwash"></div>
+          <div class="home-hero__ridge home-hero__ridge--far"></div>
+          <div class="home-hero__ridge home-hero__ridge--near"></div>
+        </div>
+        <div class="home-hero__content">
+          <img src="assets/hero/logo-240.webp" alt="Soulful Sensory OT logo" class="home-hero__logo" width="120" height="120" />
+          <p class="home-hero__eyebrow">Occupational Therapy Services</p>
+          <h1 id="home-brand" class="home-hero__brand">Soulful Sensory OT</h1>
+          <p class="home-hero__tagline">Exploring and understanding your sensory world.</p>
+          <a class="home-hero__scroll" href="#pathways">Choose a pathway</a>
+        </div>
+      </section>
+    </div>
+  </main>
 
   <footer class="site-footer">
     <p id="footer-disclaimer">This screening tool does not constitute a diagnosis. Results are for guidance only.</p>
@@ -68,14 +88,11 @@
       navigator.serviceWorker.register("sw.js").catch(function () {});
     }
   </script>
-  <script src="config.js?v=20261207a"></script>
-  <script src="vendor/qrcode.js?v=20261207a"></script>
-  <script src="backend.js?v=20261208a"></script>
-  <script src="auth.js?v=20261208c"></script>
-  <script src="questions.js?v=20261116a"></script>
-  <script src="scoring.js?v=20261016a"></script>
-  <script src="test-lab.js?v=20261016a"></script>
-  <script src="hospital.js?v=20261208c"></script>
-  <script src="app.js?v=20261208b"></script>
+  <script src="config.js?v=20261217a" defer></script>
+  <script src="backend.js?v=20261217a" defer></script>
+  <script src="auth.js?v=20261217a" defer></script>
+  <script src="questions.js?v=20261217a" defer></script>
+  <script src="hospital.js?v=20261217a" defer></script>
+  <script src="app.js?v=20261217b" defer></script>
 </body>
 </html>

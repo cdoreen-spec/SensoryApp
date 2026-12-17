@@ -36,6 +36,55 @@
   --couple-b: #c97a72;
   --couple-b-soft: #f0ddd9;
   --couple-b-mid: #d4928b;
+  --trail-hero: url("assets/hero/outeniqua-trail-hero-960.webp");
+  --trail-pathways: url("assets/hero/outeniqua-pathways-960.webp");
+}
+
+:root {
+  --trail-hero: image-set(
+    url("assets/hero/outeniqua-trail-hero-960.avif") type("image/avif"),
+    url("assets/hero/outeniqua-trail-hero-960.webp") type("image/webp")
+  );
+  --trail-pathways: image-set(
+    url("assets/hero/outeniqua-pathways-960.avif") type("image/avif"),
+    url("assets/hero/outeniqua-pathways-960.webp") type("image/webp")
+  );
+}
+
+@media (max-width: 720px) {
+  :root {
+    --trail-hero: url("assets/hero/outeniqua-trail-hero-640.webp");
+    --trail-pathways: url("assets/hero/outeniqua-pathways-640.webp");
+  }
+
+  :root {
+    --trail-hero: image-set(
+      url("assets/hero/outeniqua-trail-hero-640.avif") type("image/avif"),
+      url("assets/hero/outeniqua-trail-hero-640.webp") type("image/webp")
+    );
+    --trail-pathways: image-set(
+      url("assets/hero/outeniqua-pathways-640.avif") type("image/avif"),
+      url("assets/hero/outeniqua-pathways-640.webp") type("image/webp")
+    );
+  }
+}
+
+@media (min-width: 1400px) {
+  :root {
+    --trail-hero: url("assets/hero/outeniqua-trail-hero-1536.webp");
+    --trail-pathways: url("assets/hero/outeniqua-pathways-1536.webp");
+  }
+
+  :root {
+    --trail-hero: image-set(
+      url("assets/hero/outeniqua-trail-hero-1536.avif") type("image/avif"),
+      url("assets/hero/outeniqua-trail-hero-1536.webp") type("image/webp")
+    );
+    --trail-pathways: image-set(
+      url("assets/hero/outeniqua-pathways-1536.avif") type("image/avif"),
+      url("assets/hero/outeniqua-pathways-1536.webp") type("image/webp")
+    );
+  }
 }
 
 *,
@@ -279,7 +328,7 @@ body.is-home .site-footer {
   border-radius: var(--radius) var(--radius) 0 0;
   background:
     linear-gradient(110deg, rgba(21, 50, 39, 0.86) 0%, rgba(31, 65, 50, 0.67) 55%, rgba(38, 68, 70, 0.7) 100%),
-    url("assets/outeniqua-trail-hero.png") center 49% / cover no-repeat;
+    var(--trail-hero) center 49% / cover no-repeat;
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 
@@ -583,7 +632,7 @@ body.is-home .site-footer {
   background:
     linear-gradient(90deg, rgba(17, 39, 30, 0.7) 0%, rgba(25, 52, 40, 0.52) 48%, rgba(27, 52, 52, 0.34) 100%),
     linear-gradient(180deg, rgba(25, 48, 59, 0.14) 0%, rgba(25, 54, 39, 0.22) 55%, rgba(20, 45, 32, 0.35) 78%, transparent 100%),
-    url("assets/outeniqua-trail-hero.png") center / cover no-repeat;
+    var(--trail-hero) center / cover no-repeat;
   background-position: calc(var(--photo-x) * 100%) center;
   color: white;
   text-align: center;
@@ -1702,6 +1751,11 @@ body.is-home .preview-bar {
   mask-image: radial-gradient(circle, #000 42%, rgba(0, 0, 0, 0.62) 62%, rgba(0, 0, 0, 0.2) 80%, transparent 92%);
 }
 
+.home-helps__photo picture,
+.home-helps__banner-media picture {
+  display: contents;
+}
+
 .home-helps__photo img {
   display: block;
   width: 100%;
@@ -2182,7 +2236,7 @@ body.is-home .preview-bar {
   overflow: hidden;
   background:
     linear-gradient(110deg, rgba(45, 48, 38, 0.82) 0%, rgba(56, 66, 47, 0.68) 48%, rgba(33, 67, 52, 0.75) 100%),
-    url("assets/outeniqua-pathways.png") center / cover no-repeat;
+    var(--trail-pathways) center / cover no-repeat;
   color: white;
   text-align: center;
 }
@@ -2453,7 +2507,7 @@ body.is-home .preview-bar {
   z-index: 0;
   background:
     linear-gradient(180deg, rgba(36, 52, 40, 0.55) 0%, rgba(45, 62, 48, 0.42) 38%, rgba(250, 252, 248, 0.88) 72%, var(--warm-white) 100%),
-    url("assets/outeniqua-pathways.png") center 40% / cover no-repeat;
+    var(--trail-pathways) center 40% / cover no-repeat;
 }
 
 .pain-screen__panel {
@@ -3250,7 +3304,7 @@ body.is-pain-screen .site-footer {
       rgba(242, 247, 243, 0.82) 82%,
       #f2f7f3 100%
     ),
-    url("assets/outeniqua-trail-hero.png") center 52% / cover no-repeat;
+    var(--trail-hero) center 52% / cover no-repeat;
 }
 
 .sensory-flow__mist {
@@ -3997,7 +4051,7 @@ body.is-pain-screen .site-footer {
   background:
     linear-gradient(90deg, rgba(17, 39, 30, 0.7) 0%, rgba(25, 52, 40, 0.52) 48%, rgba(27, 52, 52, 0.34) 100%),
     linear-gradient(180deg, rgba(25, 48, 59, 0.14) 0%, rgba(25, 54, 39, 0.22) 55%, rgba(20, 45, 32, 0.35) 78%, transparent 100%),
-    url("assets/outeniqua-trail-hero.png") center / cover no-repeat;
+    var(--trail-hero) center / cover no-repeat;
   background-position: calc(var(--photo-x) * 100%) center;
 }
 

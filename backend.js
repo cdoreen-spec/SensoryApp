@@ -218,6 +218,13 @@ const SsotBackend = (() => {
     if (!snapshot || snapshot.empty) return;
     applying = true;
     try {
+      if (snapshot.linkOnly) {
+        writeJson(SSOT_USERS_KEY, Array.isArray(snapshot.users) ? snapshot.users : []);
+        writeJson(SSOT_ASSESSMENTS_KEY, { version: 1, items: [] });
+        writeJson(SSOT_COUPLE_KEY, { version: 1, sessions: {} });
+        writeJson(SSOT_PAYMENTS_KEY, { version: 1, currency: "ZAR", items: [] });
+        return;
+      }
       const replace = snapshot.replace === true;
       if (Array.isArray(snapshot.users)) {
         if (replace) writeJson(SSOT_USERS_KEY, snapshot.users);
@@ -409,19 +416,99 @@ const SsotBackend = (() => {
     schedulePush();
   }
 
-  function wipeLocalClinical() {
+  function removeKeysWithPrefix(storage, prefix) {
+    const keys = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key && key.startsWith(prefix)) keys.push(key);
+    }
+    keys.forEach((key) => storage.removeItem(key));
+  }
+
+  function clearBrowserCaches() {
+    if (typeof caches !== "undefined" && caches.keys) {
+      caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key)))).catch(() => {});
+    }
+    if (typeof indexedDB !== "undefined" && indexedDB.databases) {
+      indexedDB.databases().then((dbs) => {
+        (dbs || []).forEach((db) => {
+          if (db && db.name) indexedDB.deleteDatabase(db.name);
+        });
+      }).catch(() => {});
+    }
+  }
+
+  function clearPatientDevice(options = {}) {
+    const keepToken = String(options.keepInviteToken || "").trim();
     pushLocked = true;
     clearTimeout(pushTimer);
     applying = true;
     try {
-      writeJson(SSOT_USERS_KEY, []);
+      let kept = null;
+      if (keepToken) {
+        const users = readJson(SSOT_USERS_KEY, []);
+        const match = (Array.isArray(users) ? users : []).find(
+          (user) => user && user.role === "patient" && user.inviteToken === keepToken
+        );
+        if (match) {
+          const hospital = match.category === "hospital";
+          kept = {
+            id: match.id,
+            role: "patient",
+            status: match.status || "active",
+            name: hospital ? match.clientCode || "" : match.name || "",
+            firstName: hospital ? "" : match.firstName || "",
+            surname: hospital ? "" : match.surname || "",
+            email: hospital && match.emailKept !== true ? "" : match.email || "",
+            clientCode: hospital ? match.clientCode || "" : "",
+            category: match.category || "private",
+            questionnaireType: match.questionnaireType || "",
+            lifeContext: match.lifeContext || "",
+            inviteToken: match.inviteToken || "",
+            expiresAt: match.expiresAt || null,
+            reportVisibility: match.reportVisibility || "",
+            emailKept: match.emailKept === true,
+            notes: "",
+            phone: "",
+          };
+        }
+      }
+      writeJson(SSOT_USERS_KEY, kept ? [kept] : []);
       writeJson(SSOT_ASSESSMENTS_KEY, { version: 1, items: [] });
       writeJson(SSOT_COUPLE_KEY, { version: 1, sessions: {} });
+      writeJson(SSOT_PAYMENTS_KEY, { version: 1, currency: "ZAR", items: [] });
+      try {
+        localStorage.removeItem("ssot-activity-v1");
+        localStorage.removeItem("ssot-session-v1");
+        removeKeysWithPrefix(localStorage, "ssot-sensory-draft");
+        const settings = readJson(SSOT_SETTINGS_KEY, {});
+        if (settings && Object.prototype.hasOwnProperty.call(settings, "privacyRequests")) {
+          delete settings.privacyRequests;
+          writeJson(SSOT_SETTINGS_KEY, settings);
+        }
+      } catch (_) {
+        /* ignore */
+      }
       clearSession();
+      try {
+        sessionStorage.removeItem("ssot-session-v1");
+        sessionStorage.removeItem("ssot-kiosk-v1");
+        sessionStorage.removeItem("soulfulPainSelected");
+        sessionStorage.removeItem("ssot-clinician-unlocked");
+        removeKeysWithPrefix(sessionStorage, "ssot-couple-unlock");
+        removeKeysWithPrefix(sessionStorage, "ssot-sensory");
+      } catch (_) {
+        /* ignore */
+      }
     } finally {
       applying = false;
       pushLocked = false;
     }
+    clearBrowserCaches();
+  }
+
+  function wipeLocalClinical() {
+    clearPatientDevice();
   }
 
   async function practiceAction(action, fields = {}) {
@@ -583,6 +670,7 @@ const SsotBackend = (() => {
     startInSession,
     endInSession,
     wipeLocalClinical,
+    clearPatientDevice,
     sendEmail,
     requestPasswordReset,
     peekReset,
