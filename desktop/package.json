@@ -1,0 +1,73 @@
+{
+  "name": "soulful-sensory-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "author": "Soulful Sensory OT",
+  "description": "Desktop window for Soulful Sensory OT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack:win": "electron-builder --win zip --x64",
+    "pack:mac": "electron-builder --mac zip --x64 --arm64",
+    "pack:linux": "electron-builder --linux AppImage --x64"
+  },
+  "build": {
+    "appId": "za.co.soulfulsensory.desktop",
+    "productName": "Soulful Sensory OT",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "server.js",
+      "start.js",
+      "practice.json",
+      "status.js",
+      "status.css",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "..",
+        "to": "app",
+        "filter": [
+          "**/*",
+          "!desktop/**",
+          "!node_modules/**",
+          "!.git/**",
+          "!data/**",
+          "!tests/**",
+          "!.env",
+          "!.github/**"
+        ]
+      },
+      {
+        "from": ".",
+        "to": "app/desktop",
+        "filter": [
+          "status.js",
+          "status.css",
+          "practice.json",
+          "server.js"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "zip"
+      ],
+      "artifactName": "Soulful-Sensory-OT-Windows.${ext}",
+      "signAndEditExecutable": false
+    },
+    "mac": {
+      "target": [
+        "zip"
+      ],
+      "artifactName": "Soulful-Sensory-OT-Mac.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  }
+}
