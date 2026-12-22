@@ -19,7 +19,13 @@ const STATUS = Object.freeze({
 
 const { buildEmailHtml, emailAttachments, questionnaireLinkText } = require("./email-layout");
 const { therapistSummaryAttachment, coupleScoreSummaryAttachment } = require("./therapist-summary");
-const { fullReportAttachments, renderFullReportPdf, reportFilename } = require("./full-report-pdf");
+const {
+  fullReportAttachments,
+  renderFullReportPdf,
+  renderCombinedCoupleReportPdf,
+  reportFilename,
+  combinedCoupleFilename,
+} = require("./full-report-pdf");
 const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const STAFF_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 const RESET_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1250,8 +1256,55 @@ function coupleSlotRecord(session, partner) {
     answers: slot.answers,
     demographics: { name, ...(slot.demographics || {}) },
     coupleWork: slot.coupleWork || null,
+    patientUserId: session.patientUserId || slot.patientUserId || "",
     summary: { ...(slot.summary || {}), patientName: name },
   };
+}
+
+function storedAssessmentById(state, assessmentId) {
+  if (!assessmentId) return null;
+  return (state.assessments?.items || []).find((item) => item && item.id === assessmentId) || null;
+}
+
+function findCoupleSessionForReport(state, { coupleId = "", assessmentId = "" } = {}) {
+  const sessions = state.coupleSessions?.sessions || {};
+  if (coupleId && sessions[coupleId]) return sessions[coupleId];
+  if (!assessmentId) return null;
+  return (
+    Object.values(sessions).find((session) =>
+      ["a", "b"].some((partner) => session?.partners?.[partner]?.assessmentId === assessmentId)
+    ) || null
+  );
+}
+
+function couplePartnerRecordsForPdf(state, session) {
+  if (!session) return [];
+  return ["a", "b"]
+    .map((partner) => {
+      const slot = session.partners?.[partner] || {};
+      const stored = storedAssessmentById(state, slot.assessmentId);
+      if (stored?.answers) {
+        return {
+          ...stored,
+          respondent: "couple",
+          coupleId: session.id,
+          couplePartner: partner,
+          coupleWork: stored.coupleWork || slot.coupleWork || null,
+          patientUserId: stored.patientUserId || session.patientUserId || "",
+        };
+      }
+      return coupleSlotRecord(session, partner);
+    })
+    .filter(Boolean);
+}
+
+function staffCanReadCoupleReport(state, actor, session, records) {
+  if (actor.role === ROLES.admin) return true;
+  if (session?.patientUserId) {
+    const patient = (state.users || []).find((user) => user.id === session.patientUserId);
+    if (canAccessPatient(actor, patient)) return true;
+  }
+  return (records || []).length > 0 && records.every((record) => staffCanReadAssessment(state, actor, record));
 }
 
 function reportUrlFor(origin, assessmentId) {
@@ -1288,7 +1341,7 @@ async function emailCombinedCoupleReports(state, origin) {
       .filter(Boolean);
     const therapist = therapistCredit(state, { patientUserId: session.patientUserId });
     const intro =
-      "Both partners have finished. A one-page PDF of each partner’s sensory scores is attached. Download it to view or print. Each link opens that partner’s saved report.";
+      "Both partners have finished. Each link downloads that partner’s full multi-page report as a PDF you can print. The combined couple report and each partner’s full report are also attached as PDFs.";
     const noticeRows = [
       ["Partner 1", nameA],
       ["Partner 2", nameB],
@@ -2644,12 +2697,47 @@ function staffCanReadAssessment(state, actor, record) {
 async function handleFullReportPdf(state, body) {
   const staff = requireStaff(state, body.sessionToken);
   if (staff.error) return staff.error;
+
+  if (body.couple) {
+    const coupleId = String(body.coupleId || "").trim();
+    const assessmentId = String(body.assessmentId || "").trim();
+    const session = findCoupleSessionForReport(state, { coupleId, assessmentId });
+    let records = couplePartnerRecordsForPdf(state, session);
+    if (records.length < 2 && Array.isArray(body.records)) {
+      records = body.records.filter((record) => record && record.answers).slice(0, 2);
+    }
+    if (records.length < 2) {
+      return json(404, { ok: false, error: "That combined couple report could not be found." });
+    }
+    if (!staffCanReadCoupleReport(state, staff.actor, session, records)) {
+      return json(403, { ok: false, error: "This report is not available for this sign-in." });
+    }
+    const content = await renderCombinedCoupleReportPdf(records);
+    if (!content.length) {
+      return json(500, { ok: false, error: "The report PDF could not be prepared." });
+    }
+    return json(200, {
+      ok: true,
+      filename: combinedCoupleFilename(records),
+      contentType: "application/pdf",
+      content: content.toString("base64"),
+    });
+  }
+
   const assessmentId = String(body.assessmentId || "").trim();
-  const stored = assessmentId
-    ? (state.assessments?.items || []).find((item) => item && item.id === assessmentId)
-    : null;
-  if (stored && !staffCanReadAssessment(state, staff.actor, stored)) {
-    return json(403, { ok: false, error: "This report is not available for this sign-in." });
+  let stored = storedAssessmentById(state, assessmentId);
+  if (!stored && assessmentId) {
+    const session = findCoupleSessionForReport(state, { assessmentId });
+    stored = couplePartnerRecordsForPdf(state, session).find((record) => record.id === assessmentId) || null;
+  }
+  if (stored && !staffCanReadAssessment(state, staff.actor, stored) && staff.actor.role !== ROLES.admin) {
+    const session = findCoupleSessionForReport(state, {
+      coupleId: stored.coupleId || "",
+      assessmentId,
+    });
+    if (!staffCanReadCoupleReport(state, staff.actor, session, [stored])) {
+      return json(403, { ok: false, error: "This report is not available for this sign-in." });
+    }
   }
   const record = stored || (body.record && body.record.answers ? body.record : null);
   if (!record?.answers) {

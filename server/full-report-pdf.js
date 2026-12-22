@@ -445,6 +445,104 @@ function drawSupport(writer, scores, record, copy) {
   });
 }
 
+function coupleWorkLines(record, copy) {
+  const work = record?.coupleWork && typeof record.coupleWork === "object" ? record.coupleWork : null;
+  if (!work?.employment) return [];
+  const label = (value, other) => {
+    if (value === "other" && String(other || "").trim()) return String(other).trim();
+    const maps = {
+      employment: {
+        works: copy.coupleWorkEmploymentYes,
+        doesNotWork: copy.coupleWorkEmploymentNo,
+      },
+      workLocation: {
+        office: copy.coupleWorkLocationOffice,
+        home: copy.coupleWorkLocationHome,
+        both: copy.coupleWorkLocationBoth,
+        other: copy.coupleWorkLocationOther,
+      },
+      workWith: {
+        people: copy.coupleWorkWithPeople,
+        alone: copy.coupleWorkWithAlone,
+        screens: copy.coupleWorkWithScreens,
+        screensAndPeople: copy.coupleWorkWithScreensPeople,
+        other: copy.coupleWorkWithOther,
+      },
+      endOfDay: {
+        getOut: copy.coupleWorkEndGetOut,
+        sitRelax: copy.coupleWorkEndSitRelax,
+        withPeople: copy.coupleWorkEndWithPeople,
+        alone: copy.coupleWorkEndAlone,
+      },
+      rechargeAfterWork: {
+        activeOutdoors: copy.coupleWorkRechargeActive,
+        relaxHome: copy.coupleWorkRechargeHome,
+        othersHome: copy.coupleWorkRechargeOthersHome,
+        othersOutside: copy.coupleWorkRechargeOthersOut,
+        other: copy.coupleWorkRechargeOther,
+      },
+      isParent: {
+        yes: copy.coupleWorkParentYes,
+        no: copy.coupleWorkParentNo,
+      },
+    };
+    return maps.employment[value] || maps.workLocation[value] || maps.workWith[value] || maps.isParent[value] || value || "";
+  };
+  const listLabel = (values, group, other) => {
+    const selected = Array.isArray(values) ? values : values ? [values] : [];
+    if (!selected.length) return "";
+    return selected
+      .map((value) => {
+        if (group === "endOfDay") {
+          return {
+            getOut: copy.coupleWorkEndGetOut,
+            sitRelax: copy.coupleWorkEndSitRelax,
+            withPeople: copy.coupleWorkEndWithPeople,
+            alone: copy.coupleWorkEndAlone,
+          }[value] || value;
+        }
+        if (value === "other" && String(other || "").trim()) return String(other).trim();
+        return {
+          activeOutdoors: copy.coupleWorkRechargeActive,
+          relaxHome: copy.coupleWorkRechargeHome,
+          othersHome: copy.coupleWorkRechargeOthersHome,
+          othersOutside: copy.coupleWorkRechargeOthersOut,
+          other: copy.coupleWorkRechargeOther,
+        }[value] || value;
+      })
+      .filter(Boolean)
+      .join("; ");
+  };
+  const lines = [`${copy.coupleWorkEmploymentLabel || ""} ${label(work.employment)}`.trim()];
+  if (work.employment === "works") {
+    lines.push(`${copy.coupleWorkLocationLabel || ""} ${label(work.workLocation, work.workLocationOther)}`.trim());
+    lines.push(`${copy.coupleWorkWithLabel || ""} ${label(work.workWith, work.workWithOther)}`.trim());
+    if (String(work.workingHours || "").trim()) {
+      lines.push(`${copy.coupleWorkHoursLabel || ""} ${String(work.workingHours).trim()}`.trim());
+    }
+    const endOfDay = listLabel(work.endOfDay, "endOfDay");
+    if (endOfDay) lines.push(`${copy.coupleWorkEndOfDayLabel || ""} ${endOfDay}`.trim());
+    const recharge = listLabel(work.rechargeAfterWork, "rechargeAfterWork", work.rechargeAfterWorkOther);
+    if (recharge) lines.push(`${copy.coupleWorkRechargeLabel || ""} ${recharge}`.trim());
+    if (String(work.rechargingSaturday || "").trim()) {
+      lines.push(`${copy.coupleWorkSaturdayLabel || ""} ${String(work.rechargingSaturday).trim()}`.trim());
+    }
+  }
+  if (work.isParent) {
+    lines.push(`${copy.coupleWorkParentLabel || ""}: ${label(work.isParent)}`.trim());
+  }
+  return lines.filter(Boolean);
+}
+
+function drawCoupleWork(writer, record, copy) {
+  const lines = coupleWorkLines(record, copy);
+  if (!lines.length) return;
+  writer.newPage();
+  writer.kicker(copy.coupleWorkTag || "Work & home life");
+  writer.title(copy.coupleWorkResultsTitle || "Work & home life");
+  lines.forEach((line) => writer.body(line));
+}
+
 function drawFullReport(doc, record) {
   const engine = loadEngine();
   const language = languageOf(record);
@@ -504,6 +602,8 @@ function drawFullReport(doc, record) {
     writer.body(saturday, { italic: true });
   }
 
+  if (respondent === "couple") drawCoupleWork(writer, record, copy);
+
   engine.getTrailSettingKeys(respondent, record.lifeContext).forEach((settingKey) => {
     const guide = engine.getTrailSettingGuide(settingKey, overall.profile, language);
     if (!guide) return;
@@ -532,9 +632,106 @@ function reportFilename(record) {
   return `${slug || "patient"}-sensory-report.pdf`;
 }
 
+function combinedCoupleFilename(records) {
+  const names = (Array.isArray(records) ? records : [])
+    .map((record) =>
+      personName(record)
+        .replace(/[^\w]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 40)
+    )
+    .filter(Boolean);
+  return `${names.join("-and-") || "couple"}-couple-report.pdf`;
+}
+
+function partnerScorePack(record) {
+  const engine = loadEngine();
+  const language = languageOf(record);
+  const respondent = respondentOf(record);
+  const domains = engine.getSensoryDomains(language, respondent);
+  const scores = engine.scoreAllDomains(record.answers || {}, domains, language, respondent);
+  const overall = engine.scoreOverall(scores, language, respondent);
+  return { scores, overall, language };
+}
+
+function drawCombinedCoupleReport(doc, records) {
+  const partners = (Array.isArray(records) ? records : []).filter((record) => record && record.answers).slice(0, 2);
+  if (partners.length < 2) return;
+  const language = languageOf(partners[0]);
+  const copy = loadEngine().getQuestionnaireUi(language);
+  const names = partners.map((record) => personName(record));
+  const heading = `${names.join(" & ")} · ${copy.coupleMergeTitle || "Combined couple report"}`;
+  const writer = createWriter(doc, heading);
+  const packs = partners.map((record) => partnerScorePack(record));
+  const logo = assetFile("logo.png");
+  if (logo) {
+    try {
+      doc.image(logo, MARGIN.left, writer.state.y, { width: 54, height: 54 });
+    } catch (_) {
+      /* cover still works without the logo */
+    }
+  }
+  writer.state.y += 66;
+
+  writer.kicker(copy.coupleHubTag || "Couples trail");
+  writer.title(copy.coupleMergeTitle || "Your combined sensory profiles");
+  writer.body(names.join(" · "));
+  writer.body(copy.coupleCompareTitle || "How your sensory preferences meet");
+  writer.body(copy.descriptiveMap || "This is a descriptive map of the answers — not a diagnosis.", {
+    italic: true,
+    color: COLORS.muted,
+  });
+
+  writer.newPage();
+  writer.kicker(copy.briefScoresTitle || "Sensory scores");
+  writer.title(copy.coupleCompareTitle || "How your sensory preferences meet");
+  writer.body(
+    `${names[0]} · ${packs[0].overall?.meta?.label || packs[0].overall?.label || ""}`.trim(),
+    { color: COLORS.forest }
+  );
+  writer.body(
+    `${names[1]} · ${packs[1].overall?.meta?.label || packs[1].overall?.label || ""}`.trim(),
+    { color: COLORS.forest }
+  );
+  const domainIds = [];
+  packs.forEach((pack) => {
+    pack.scores.forEach((score) => {
+      if (score?.id && !domainIds.includes(score.id)) domainIds.push(score.id);
+    });
+  });
+  domainIds.forEach((id) => {
+    const left = packs[0].scores.find((score) => score.id === id) || {};
+    const right = packs[1].scores.find((score) => score.id === id) || {};
+    const title = left.shortTitle || left.title || right.shortTitle || right.title || id;
+    writer.body(title, { color: COLORS.forest, size: 12 });
+    writer.body(`${names[0]}: ${left.meta?.thresholdLabel || left.meta?.label || "—"}`);
+    writer.body(`${names[1]}: ${right.meta?.thresholdLabel || right.meta?.label || "—"}`);
+  });
+
+  partners.forEach((record) => {
+    const lines = coupleWorkLines(record, copy);
+    if (!lines.length) return;
+    writer.newPage();
+    writer.kicker(copy.coupleWorkTag || "Work & home life");
+    writer.title(`${personName(record)} · ${copy.coupleWorkResultsTitle || "Work & home life"}`);
+    lines.forEach((line) => writer.body(line));
+  });
+
+  partners.forEach((record) => {
+    doc.addPage();
+    drawFullReport(doc, record);
+  });
+}
+
 async function renderFullReportPdf(record) {
   if (!record || !record.answers) return Buffer.alloc(0);
   return collectPdf((doc) => drawFullReport(doc, record));
+}
+
+async function renderCombinedCoupleReportPdf(records) {
+  const partners = (Array.isArray(records) ? records : []).filter((record) => record && record.answers);
+  if (partners.length < 2) return Buffer.alloc(0);
+  return collectPdf((doc) => drawCombinedCoupleReport(doc, partners));
 }
 
 async function fullReportAttachments(records) {
@@ -555,6 +752,16 @@ async function fullReportAttachments(records) {
   const couple = (Array.isArray(records) ? records : []).filter(
     (record) => record && record.answers && record.respondent === "couple"
   );
+  if (couple.length >= 2) {
+    const combined = await renderCombinedCoupleReportPdf(couple);
+    if (combined.length) {
+      files.push({
+        filename: combinedCoupleFilename(couple),
+        content: combined,
+        contentType: "application/pdf",
+      });
+    }
+  }
   for (const record of couple) {
     const content = await renderFullReportPdf(record);
     if (!content.length) continue;
@@ -569,6 +776,8 @@ async function fullReportAttachments(records) {
 
 module.exports = {
   renderFullReportPdf,
+  renderCombinedCoupleReportPdf,
   fullReportAttachments,
   reportFilename,
+  combinedCoupleFilename,
 };

@@ -93,7 +93,7 @@ Within each sensory system the app compares the share of low-threshold questions
 
 ## Results email (every completed screening)
 
-When someone finishes an **adult**, **teenager**, or **parent** sensory screening (from the home pathway or an invite link), a short notice is emailed to `clinicianEmail` in `config.js` (default: `soulfulsensoryot@gmail.com`). The link in that email opens the full multi-page report and downloads it as a PDF you can print. The email also includes a one-page PDF summary and the full multi-page report as PDF attachments.
+When someone finishes an **adult**, **teenager**, **parent**, or **couple** sensory screening (from the home pathway or an invite link), a short notice is emailed to `clinicianEmail` in `config.js` (default: `soulfulsensoryot@gmail.com`). Adult home, adult work, teen home, teen school, and teen home-and-school reports are included, as is the parent report in English or Afrikaans. The link in that email opens the full multi-page report and downloads it as a PDF you can print. For a couple, each partner link downloads that partner’s full report, and the combined couple report can be saved from the couple hub. The email also includes a one-page PDF summary and the full multi-page report as PDF attachments.
 
 Emails go out from Gmail through the practice server. Set `GMAIL_APP_PASSWORD` in `.env` (local) or Netlify. Optional: set `deliveryProvider: "web3forms"` with an access key, or `"none"` to turn emails off.
 

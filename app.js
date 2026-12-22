@@ -1190,6 +1190,10 @@ function summaryRecordForEmail(record) {
     lifeContext: record.lifeContext || "",
     completedAt: record.completedAt || "",
     idealSaturday: record.idealSaturday || "",
+    sensoryChange: record.sensoryChange || "",
+    coupleId: record.coupleId || "",
+    couplePartner: record.couplePartner || "",
+    coupleWork: record.coupleWork || null,
     answers: record.answers,
     demographics: {
       name: record.demographics?.name || "",
@@ -1226,11 +1230,23 @@ function coupleSummaryRecords(session) {
             lifeContext: "",
             completedAt: slot.completedAt || "",
             idealSaturday: slot.idealSaturday || "",
+            sensoryChange: slot.sensoryChange || "",
+            coupleId: sess.id || "",
+            couplePartner: partner,
+            coupleWork: slot.coupleWork || null,
             answers: slot.answers,
             demographics: slot.demographics || { name: slot.label || "" },
             summary: { patientName: slot.label || slot.demographics?.name || "" },
           };
-      return summaryRecordForEmail(source);
+      const payload = summaryRecordForEmail(source);
+      if (!payload) return null;
+      return {
+        ...payload,
+        coupleId: source.coupleId || sess.id || "",
+        couplePartner: source.couplePartner || partner,
+        coupleWork: source.coupleWork || slot.coupleWork || null,
+        sensoryChange: source.sensoryChange || slot.sensoryChange || "",
+      };
     })
     .filter(Boolean);
 }
@@ -3227,6 +3243,9 @@ function applyAssessmentRecord(record, options = {}) {
   state.sensoryChange = record.sensoryChange || "";
   state.idealSaturday = record.idealSaturday || "";
   state.coupleWork = normalizeCoupleWork(record.coupleWork);
+  state.coupleId = record.respondent === "couple" ? record.coupleId || state.coupleId || null : null;
+  state.couplePartner = record.respondent === "couple" ? record.couplePartner || null : null;
+  state.coupleShowMerge = false;
   state.sharingConsent = { ...(record.sharingConsent || {}) };
   state.contactPreference = record.contactPreference || null;
   state.therapistInsights = String(record.therapistInsights || "");
@@ -4957,6 +4976,36 @@ function clearReportLinkFromUrl() {
   window.history.replaceState({}, "", next || "/");
 }
 
+function assessmentRecordForReportLink(id) {
+  const stored = getAssessmentById(id);
+  if (stored) return stored;
+  const sessions = readCoupleSessionsMap();
+  for (const session of Object.values(sessions)) {
+    for (const partner of ["a", "b"]) {
+      const slot = session?.partners?.[partner];
+      if (!slot || slot.assessmentId !== id || !slot.answers) continue;
+      const name = String(slot.label || slot.demographics?.name || "").trim();
+      return {
+        id,
+        respondent: "couple",
+        language: slot.language || "en",
+        lifeContext: "",
+        coupleId: session.id,
+        couplePartner: partner,
+        status: "complete",
+        completedAt: slot.completedAt || "",
+        idealSaturday: slot.idealSaturday || "",
+        sensoryChange: slot.sensoryChange || "",
+        answers: slot.answers,
+        demographics: { name, ...(slot.demographics || {}) },
+        coupleWork: slot.coupleWork || null,
+        summary: { ...(slot.summary || {}), patientName: name },
+      };
+    }
+  }
+  return null;
+}
+
 function openReportFromEmailLink() {
   const id = String(state.pendingReportId || "").trim();
   if (!id) return false;
@@ -4967,7 +5016,7 @@ function openReportFromEmailLink() {
   }
   initTherapistPrefs();
   state.clinicianUnlocked = true;
-  const record = getAssessmentById(id);
+  const record = assessmentRecordForReportLink(id);
   if (!record || isIncompleteAssessment(record)) {
     state.pendingReportId = null;
     state.view = "dashboard";
@@ -4985,7 +5034,7 @@ function openReportFromEmailLink() {
 
 function maybeDownloadReportFromEmailLink() {
   if (!state.downloadReportAfterOpen) return;
-  if (state.view !== "questionnaire" || STEPS[state.step]?.type !== "results") return;
+  if (!sensoryReportIsOpen()) return;
   state.downloadReportAfterOpen = false;
   queueMicrotask(() => {
     downloadSensoryReportFile({ couple: Boolean(state.coupleShowMerge) });
@@ -5911,8 +5960,8 @@ function buildCoupleCombinedResultsReport(session = null) {
     .filter(Boolean);
   const reportUrl = partnerReports[0]?.url || "";
   const intro = partnerReports.length
-    ? "Both partners have finished. A one-page PDF of each partner’s sensory scores is attached. Download the PDF to view or print it. The link downloads the full report as a PDF you can print."
-    : "Both partners have finished. A one-page PDF of each partner’s sensory scores is attached. Download the PDF to view or print it.";
+    ? "Both partners have finished. Each link downloads that partner’s full multi-page report as a PDF you can print. The combined couple report and each partner’s full report are also attached as PDFs."
+    : "Both partners have finished. The combined couple report and each partner’s full multi-page report are attached as PDFs you can print.";
   const noticeRows = [
     ["Partner 1", nameA],
     ["Partner 2", nameB],
@@ -14618,13 +14667,23 @@ function currentReportRecordForPdf() {
     respondent: state.respondent,
     language: state.language,
     lifeContext: state.lifeContext,
+    coupleId: state.coupleId || "",
+    couplePartner: state.couplePartner || "",
     completedAt: state.completedAt,
     idealSaturday: state.idealSaturday || "",
     sensoryChange: state.sensoryChange || "",
+    coupleWork: state.coupleWork || null,
     answers: state.answers,
     demographics: state.demographics || {},
     summary: { patientName: assessmentCompleterName() },
   };
+}
+
+function coupleReportRecordsForPdf() {
+  const session = state.coupleId ? getCoupleSession(state.coupleId) : null;
+  const fromSession = coupleSummaryRecords(session);
+  if (fromSession.length >= 2) return fromSession;
+  return [];
 }
 
 function pdfBlobFromBase64(content) {
@@ -14634,9 +14693,26 @@ function pdfBlobFromBase64(content) {
   return new Blob([bytes], { type: "application/pdf" });
 }
 
-async function prepareSensoryReportFile() {
+async function prepareSensoryReportFile({ couple = false } = {}) {
   if (typeof SsotBackend === "undefined" || !SsotBackend.fullReportPdf) {
     throw new Error("The practice server is not connected.");
+  }
+  const wantsCouple = Boolean(couple || state.coupleShowMerge);
+  if (wantsCouple) {
+    const records = coupleReportRecordsForPdf();
+    const data = await SsotBackend.fullReportPdf({
+      couple: true,
+      coupleId: state.coupleId || "",
+      assessmentId: records[0]?.id || "",
+      records,
+    });
+    if (!data?.ok || !data.content) {
+      throw new Error(data?.error || "The report PDF could not be prepared.");
+    }
+    const blob = pdfBlobFromBase64(data.content);
+    const filename = data.filename || reportDownloadFilename();
+    const file = new File([blob], filename, { type: "application/pdf" });
+    return { blob, filename, file };
   }
   const record = currentReportRecordForPdf();
   const data = await SsotBackend.fullReportPdf({
@@ -14682,7 +14758,9 @@ async function withSensoryReportFile(task) {
 }
 
 function sensoryReportIsOpen() {
-  return state.view === "questionnaire" && STEPS[state.step]?.type === "results";
+  if (state.view !== "questionnaire") return false;
+  if (state.coupleShowMerge) return true;
+  return STEPS[state.step]?.type === "results";
 }
 
 async function downloadSensoryReportFile({ couple = false } = {}) {
