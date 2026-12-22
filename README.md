@@ -26,6 +26,38 @@ Copy `.env.example` to `.env` and add the Gmail App Password. Gmail sends the qu
 
 You can also open `index.html` or serve the folder with `python3 -m http.server 8080` to look at the screens, but patient emails need `npm start` or a Netlify host with `GMAIL_APP_PASSWORD` set.
 
+## Desktop app for therapists
+
+Hospital networks such as Netcare can block the website in the browser. The desktop app opens Soulful Sensory OT in its own window on each therapist’s computer and still uses the same shared patient records.
+
+The live practice address is `https://sensoryapp.streblainnovations.com`. If that address is blocked, the desktop window still opens, but sign-in and the patient dashboard need the practice server. Ask hospital IT to allow that address, or use a phone hotspot.
+
+### Use it on a Windows computer
+
+1. Unzip `Soulful-Sensory-OT-Windows.zip`.
+2. Open the folder and double-click **Soulful Sensory OT**.
+3. Sign in with the same therapist email and password as the website.
+
+Give the same zip to the other therapist. Both copies share one patient register.
+
+To build the Windows zip from this folder:
+
+```bash
+cd desktop
+npm install
+npm run pack:win
+```
+
+The zip is written to `desktop/dist/`.
+
+### Try it on this computer
+
+```bash
+npm run desktop
+```
+
+That starts the desktop host at `http://127.0.0.1:8788`.
+
 ## Scoring logic
 
 Each yes/no question is tagged as:
@@ -67,7 +99,7 @@ Emails go out from Gmail through the practice server. Set `GMAIL_APP_PASSWORD` i
 
 ## Hospital and private patients
 
-Cayley is the only admin. She signs in with the same email and `ADMIN_PASSWORD` as before. In **Admin → Therapists** she adds each occupational therapist with their own email and password. Only she can deactivate, remove, or reset those accounts.
+Cayley is the only admin. She signs in with the same email and `ADMIN_PASSWORD` as before. In **Admin → Therapists** she adds each occupational therapist with their own email and password, and a number of questionnaire tokens. Each patient a therapist adds uses one token. The therapist sees how many tokens are left. Only the admin can add tokens, deactivate, remove, or reset those accounts.
 
 Hospital patients are stored under a **client code** (for example MHF-0142) instead of a name. Adding a hospital patient creates a new code automatically, and that code is not reused. Private patients are still added by name. A phone number stays optional.
 
@@ -76,7 +108,7 @@ Hospital patients are stored under a **client code** (for example MHF-0142) inst
 
 A therapist can start the questionnaire on the facility device (**Start in session**). The screen shows only the questionnaire. **Hand the device back** locks it until a therapist signs in again. They can also email a link (the address is not saved unless **Keep this email on the record** is ticked), copy a link with a QR code, print a paper questionnaire, or type paper answers in afterwards.
 
-Links expire after `LINK_EXPIRY_DAYS` (default 7) and again when the questionnaire is finished. **Admin → Activity** lists who created a patient, sent a link, or opened or downloaded a report.
+Links expire after `LINK_EXPIRY_DAYS` (default 7) and again when the questionnaire is finished. The patient register shows which therapist allocated each questionnaire. **Admin → Activity** lists who created a patient, sent a link, or opened or downloaded a report. When a questionnaire is finished, the completion notice is emailed to `soulfulsensoryot@gmail.com` and to the therapist who allocated it.
 
 After you pull this update on the server: copy any new lines from `.env.example` (email is unchanged if Gmail is already set; optional `LINK_EXPIRY_DAYS` and SMTP settings), then restart `node server/local-api.js`. Existing patients stay on the register as private patients, and Cayley’s sign-in stays the admin. No separate migration command is required.
 

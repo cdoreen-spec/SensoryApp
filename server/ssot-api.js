@@ -138,6 +138,8 @@ function publicUser(user) {
     emailKept: user.emailKept === true,
     ageGroup: user.ageGroup || "",
     linkConsumedAt: user.linkConsumedAt || null,
+    questionnaireTokens: therapistTokenBalance(user),
+    questionnaireTokensUsed: user.role === ROLES.therapist ? therapistTokensUsed(user) : null,
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt || null,
     updatedAt: user.updatedAt || null,
@@ -640,6 +642,9 @@ function mergeUserFields(current, incoming, id) {
       merged.linkPasswordIssuedAt = current.linkPasswordIssuedAt;
     }
     if (patientCategory(merged) !== "hospital") merged.clientCode = "";
+  } else if (current.role === ROLES.therapist || incoming.role === ROLES.therapist) {
+    merged.questionnaireTokens = current.questionnaireTokens;
+    merged.questionnaireTokensUsed = current.questionnaireTokensUsed;
   }
   enforceSingleAdmin(merged);
   return merged;
@@ -792,7 +797,7 @@ function scopedSnapshot(state, actor) {
     }
   }
   const snapshot = {
-    users: users.map((user) => publicUser(user)),
+    users: users.map((user) => publicUser(user.role === ROLES.patient ? withCreatorName(state, user) : user)),
     assessments: { version: 1, items },
     coupleSessions: { version: 1, sessions },
     payments: isAdmin ? state.payments : { version: 1, currency: state.payments?.currency || "ZAR", items: [] },
@@ -819,15 +824,61 @@ function withCreatorName(state, user) {
   };
 }
 
-function therapistCredit(state, item) {
+function allocatingTherapist(state, item) {
   const users = state?.users || [];
   const patient = users.find((user) => user && item?.patientUserId && user.id === item.patientUserId);
   const therapistId = patient?.createdByUserId || item?.createdByUserId || "";
-  const therapist = users.find((user) => user && therapistId && user.id === therapistId);
+  return users.find((user) => user && therapistId && user.id === therapistId) || null;
+}
+
+function therapistCredit(state, item) {
+  const users = state?.users || [];
+  const patient = users.find((user) => user && item?.patientUserId && user.id === item.patientUserId);
+  const therapist = allocatingTherapist(state, item);
   const name = String(therapist?.name || patient?.createdByName || item?.therapistName || "").trim();
   const email = normalizeEmail(therapist?.email || patient?.createdByEmail || "");
   if (name && email) return `${name} · ${email}`;
   return name || email;
+}
+
+function completionNoticeRecipients(state, item) {
+  const practice = practiceNotifyEmail();
+  const emails = [practice];
+  const therapist = allocatingTherapist(state, item);
+  const email = normalizeEmail(therapist?.email);
+  if (therapist?.role === ROLES.therapist && email && email !== practice) emails.push(email);
+  return emails;
+}
+
+function therapistTokenBalance(user) {
+  if (!user || user.role !== ROLES.therapist) return null;
+  if (user.questionnaireTokens == null || user.questionnaireTokens === "") return null;
+  const value = Number(user.questionnaireTokens);
+  if (!Number.isFinite(value)) return null;
+  return Math.max(0, Math.floor(value));
+}
+
+function therapistTokensUsed(user) {
+  const value = Number(user?.questionnaireTokensUsed);
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.floor(value));
+}
+
+function parseTokenCount(value) {
+  if (value == null || value === "") return null;
+  const amount = Number(value);
+  if (!Number.isInteger(amount) || amount < 0) return NaN;
+  return amount;
+}
+
+function consumeTherapistToken(user) {
+  const remaining = therapistTokenBalance(user);
+  if (remaining == null) return true;
+  if (remaining < 1) return false;
+  user.questionnaireTokens = remaining - 1;
+  user.questionnaireTokensUsed = therapistTokensUsed(user) + 1;
+  user.updatedAt = new Date().toISOString();
+  return true;
 }
 
 function isSensoryRespondent(respondent) {
@@ -842,6 +893,17 @@ function needsPracticeCompletionNotice(previous, item, now = Date.now()) {
   if (item.reportEmailedAt || item.practiceNotifiedAt) return false;
   if (!previous || !isCompleteAssessment(previous)) return true;
   if (previous.reportEmailedAt || previous.practiceNotifiedAt) return false;
+  const completedAt = Date.parse(item.completedAt || "") || 0;
+  if (!completedAt) return false;
+  return now - completedAt <= PRACTICE_NOTICE_RETRY_MS;
+}
+
+function needsTherapistCompletionNotice(previous, item, now = Date.now()) {
+  if (!isCompleteAssessment(item) || !isSensoryRespondent(item?.respondent)) return false;
+  if (item.respondent === "couple") return false;
+  if (item.therapistNotifiedAt) return false;
+  if (!previous || !isCompleteAssessment(previous)) return true;
+  if (previous.therapistNotifiedAt) return false;
   const completedAt = Date.parse(item.completedAt || "") || 0;
   if (!completedAt) return false;
   return now - completedAt <= PRACTICE_NOTICE_RETRY_MS;
@@ -1208,7 +1270,10 @@ function reportUrlFor(origin, assessmentId) {
 
 async function emailCombinedCoupleReports(state, origin) {
   for (const [id, session] of Object.entries(state.coupleSessions?.sessions || {})) {
-    if (!session || session.combinedReportEmailedAt) continue;
+    if (!session) continue;
+    const coupleRecipients = completionNoticeRecipients(state, { patientUserId: session.patientUserId });
+    const coupleTherapistEmail = coupleRecipients.find((email) => email !== practiceNotifyEmail()) || "";
+    if (session.combinedReportEmailedAt && (!coupleTherapistEmail || session.combinedTherapistEmailedAt)) continue;
     if (!coupleSessionBothComplete(state, id)) continue;
     const nameA = couplePartnerDisplayName(session, "a");
     const nameB = couplePartnerDisplayName(session, "b");
@@ -1229,25 +1294,39 @@ async function emailCombinedCoupleReports(state, origin) {
       ["Partner 2", nameB],
     ];
     if (therapist) noticeRows.push(["Therapist", therapist]);
-    try {
-      await sendGmail({
-        to: practiceNotifyEmail(),
-        subject: `Completed: ${nameA} & ${nameB} — Combined couple sensory report`,
-        message: [intro, therapist ? `Therapist: ${therapist}` : "", ...links].filter(Boolean).join("\n"),
-        name: `${nameA} & ${nameB}`,
-        kind: "report",
-        intro,
-        sections: [
-          { heading: "Completion notice", rows: noticeRows },
-          links.length ? { heading: "View these reports", text: links.join("\n") } : null,
-        ].filter(Boolean),
-        reportUrl: reportUrlFor(origin, records[0]?.id),
-        summaryRecords: records,
-      });
-      session.combinedReportEmailedAt = new Date().toISOString();
-      console.log(`Combined couple report emailed for ${nameA} & ${nameB}`);
-    } catch (err) {
-      console.error(`Combined couple report email failed for ${id}: ${err.message}`);
+    const recipients = completionNoticeRecipients(state, { patientUserId: session.patientUserId });
+    const payload = {
+      subject: `Completed: ${nameA} & ${nameB} — Combined couple sensory report`,
+      message: [intro, therapist ? `Therapist: ${therapist}` : "", ...links].filter(Boolean).join("\n"),
+      name: `${nameA} & ${nameB}`,
+      kind: "report",
+      intro,
+      sections: [
+        { heading: "Completion notice", rows: noticeRows },
+        links.length ? { heading: "View these reports", text: links.join("\n") } : null,
+      ].filter(Boolean),
+      reportUrl: reportUrlFor(origin, records[0]?.id),
+      summaryRecords: records,
+    };
+    let practiceSent = Boolean(session.combinedReportEmailedAt);
+    let therapistSent = Boolean(session.combinedTherapistEmailedAt);
+    for (const to of recipients) {
+      const isPractice = to === practiceNotifyEmail();
+      if (isPractice && practiceSent) continue;
+      if (!isPractice && therapistSent) continue;
+      try {
+        await sendGmail({ ...payload, to });
+        if (isPractice) {
+          session.combinedReportEmailedAt = new Date().toISOString();
+          practiceSent = true;
+        } else {
+          session.combinedTherapistEmailedAt = new Date().toISOString();
+          therapistSent = true;
+        }
+        console.log(`Combined couple report emailed to ${to} for ${nameA} & ${nameB}`);
+      } catch (err) {
+        console.error(`Combined couple report email failed for ${id} to ${to}: ${err.message}`);
+      }
     }
   }
 }
@@ -1256,26 +1335,41 @@ async function emailNewlyCompleted(beforeItems, items, origin, state) {
   const before = new Map((beforeItems || []).filter((item) => item?.id).map((item) => [item.id, item]));
   for (const item of items || []) {
     const previous = before.get(item.id);
-    if (!needsPracticeCompletionNotice(previous, item)) continue;
+    const sendPractice = needsPracticeCompletionNotice(previous, item);
+    const recipients = completionNoticeRecipients(state, item);
+    const therapistEmail = recipients.find((email) => email !== practiceNotifyEmail()) || "";
+    const sendTherapist = Boolean(therapistEmail) && needsTherapistCompletionNotice(previous, item);
+    if (!sendPractice && !sendTherapist) continue;
     const report = completionReport(item, origin, state);
-    try {
-      await sendGmail({
-        to: practiceNotifyEmail(),
-        subject: report.subject,
-        message: report.message,
-        name: report.name,
-        kind: "report",
-        intro: report.intro,
-        sections: report.sections,
-        reportUrl: report.reportUrl,
-        summaryRecords: [item],
-      });
-      const sentAt = new Date().toISOString();
-      item.reportEmailedAt = sentAt;
-      item.practiceNotifiedAt = sentAt;
-      console.log(`Report emailed to ${practiceNotifyEmail()} for ${report.name}`);
-    } catch (err) {
-      console.error(`Report email failed for ${report.name}: ${err.message}`);
+    const payload = {
+      subject: report.subject,
+      message: report.message,
+      name: report.name,
+      kind: "report",
+      intro: report.intro,
+      sections: report.sections,
+      reportUrl: report.reportUrl,
+      summaryRecords: [item],
+    };
+    if (sendPractice) {
+      try {
+        await sendGmail({ ...payload, to: practiceNotifyEmail() });
+        const sentAt = new Date().toISOString();
+        item.reportEmailedAt = sentAt;
+        item.practiceNotifiedAt = sentAt;
+        console.log(`Report emailed to ${practiceNotifyEmail()} for ${report.name}`);
+      } catch (err) {
+        console.error(`Report email failed for ${report.name}: ${err.message}`);
+      }
+    }
+    if (sendTherapist) {
+      try {
+        await sendGmail({ ...payload, to: therapistEmail });
+        item.therapistNotifiedAt = new Date().toISOString();
+        console.log(`Report emailed to ${therapistEmail} for ${report.name}`);
+      } catch (err) {
+        console.error(`Therapist report email failed for ${report.name}: ${err.message}`);
+      }
     }
   }
 }
@@ -1374,6 +1468,7 @@ function applyTherapistPush(state, actor, body) {
       if (incoming.role && incoming.role !== ROLES.patient) continue;
       const created = sanitizeNewHospitalPatient(actor, incoming, state.users);
       if (!created) continue;
+      if (!consumeTherapistToken(actor)) continue;
       if (!created.passwordHash.startsWith("scrypt:") && !created.passwordHash.startsWith("pbkdf2:")) {
         created.salt = createSalt();
         created.passwordHash = hashPassword(crypto.randomBytes(18).toString("hex"), created.salt);
@@ -2120,6 +2215,10 @@ async function handleCreateTherapist(state, body) {
     return json(400, { ok: false, error: "Password must be at least 8 characters." });
   }
   if (!password) password = createTemporaryPassword();
+  const tokens = parseTokenCount(body.questionnaireTokens);
+  if (Number.isNaN(tokens)) {
+    return json(400, { ok: false, error: "Enter a whole number of questionnaire tokens, or leave it blank for unlimited." });
+  }
   const salt = createSalt();
   const user = {
     id: createId("user"),
@@ -2132,6 +2231,8 @@ async function handleCreateTherapist(state, body) {
     salt,
     passwordHash: hashPassword(password, salt),
     passwordCustomized: true,
+    questionnaireTokens: tokens,
+    questionnaireTokensUsed: 0,
     createdAt: new Date().toISOString(),
     lastLoginAt: null,
     updatedAt: new Date().toISOString(),
@@ -2142,7 +2243,10 @@ async function handleCreateTherapist(state, body) {
     actorName: actor.name,
     actorRole: actor.role,
     action: "therapist.created",
-    detail: `Therapist account created for ${name}`,
+    detail:
+      tokens == null
+        ? `Therapist account created for ${name}`
+        : `Therapist account created for ${name} with ${tokens} questionnaire tokens`,
   });
   await saveState(state);
   return json(200, {
@@ -2216,6 +2320,28 @@ async function handleManageTherapist(state, body) {
       actorRole: actor.role,
       action: "therapist.reset",
       detail: `Password reset for ${target.name}`,
+    });
+  } else if (op === "addTokens" || op === "setTokens") {
+    const amount = parseTokenCount(body.tokens);
+    if (amount == null || Number.isNaN(amount)) {
+      return json(400, { ok: false, error: "Enter a whole number of questionnaire tokens." });
+    }
+    if (op === "addTokens" && amount < 1) {
+      return json(400, { ok: false, error: "Add at least 1 questionnaire token." });
+    }
+    const current = therapistTokenBalance(target);
+    target.questionnaireTokens = op === "setTokens" ? amount : (current == null ? amount : current + amount);
+    if (target.questionnaireTokensUsed == null) target.questionnaireTokensUsed = 0;
+    target.updatedAt = new Date().toISOString();
+    appendActivity(state, {
+      actorUserId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: "therapist.tokens",
+      detail:
+        op === "setTokens"
+          ? `Questionnaire tokens set to ${target.questionnaireTokens} for ${target.name}`
+          : `Added ${amount} questionnaire tokens for ${target.name}`,
     });
   } else {
     return json(400, { ok: false, error: "Unknown therapist action." });
@@ -2747,6 +2873,9 @@ module.exports = {
   mergeUsers,
   practiceNotifyEmail,
   therapistCredit,
+  completionNoticeRecipients,
   needsPracticeCompletionNotice,
+  needsTherapistCompletionNotice,
+  therapistTokenBalance,
 };
 

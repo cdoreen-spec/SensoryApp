@@ -655,7 +655,7 @@ const SsotBackend = (() => {
     return request({
       action: "requestSignInLink",
       email,
-      origin: typeof location !== "undefined" ? location.origin : "",
+      origin: publicAppUrl() || (typeof location !== "undefined" ? location.origin : ""),
     });
   }
 

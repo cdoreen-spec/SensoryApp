@@ -17874,6 +17874,34 @@ body.is-dashboard .site-footer {
   color: var(--forest);
 }
 
+.dashboard__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.dashboard__therapist-filter select {
+  min-width: 12rem;
+  font: inherit;
+  padding: 0.68rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid rgba(54, 91, 70, 0.16);
+  background: #fff;
+  color: var(--ink);
+}
+
+.dashboard__tokens {
+  margin: 0 0 1rem;
+  padding: 0.75rem 0.95rem;
+  border-radius: 14px;
+  background: rgba(232, 240, 232, 0.9);
+  border: 1px solid rgba(54, 91, 70, 0.12);
+  color: var(--forest);
+  font-weight: 600;
+}
+
 .dashboard__search {
   flex: 1 1 15rem;
   max-width: 22rem;
@@ -17999,6 +18027,27 @@ body.is-dashboard .site-footer {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dash-row__therapist {
+  margin: 0.2rem 0 0;
+  font-size: 0.8rem;
+  color: var(--forest);
+  line-height: 1.35;
+}
+
+.therapist-token-form {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.therapist-token-form input {
+  width: 4.6rem;
+  font: inherit;
+  padding: 0.35rem 0.45rem;
+  border-radius: 10px;
+  border: 1px solid rgba(54, 91, 70, 0.16);
 }
 
 .dash-row__col-label {
