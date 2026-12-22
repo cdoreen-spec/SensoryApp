@@ -258,7 +258,7 @@ function reportLinkBlock(url) {
   const reportUrl = String(url || "").trim();
   if (!reportUrl) return "";
   return `
-      ${ctaButton(reportUrl, "View this report")}
+      ${ctaButton(reportUrl, "Download this report")}
       <p style="margin:0 0 8px;font-family:${FONTS.sans};font-size:14px;line-height:1.6;color:${COLORS.muted};">
         If the button does not work, copy this link into your browser:
       </p>
@@ -271,7 +271,7 @@ function reportCopy(options) {
   const sections = parseSections(options.sections);
   const intro =
     options.intro ||
-    "A sensory questionnaire has been completed. Use the link below to view this report.";
+    "A sensory questionnaire has been completed. Use the link below to download the full multi-page report as a PDF you can print.";
   const sectionsMarkup = sections.map(sectionHtml).join("");
   const fallback = !sectionsMarkup && options.message ? paragraphHtml(options.message) : "";
   return {
@@ -285,8 +285,15 @@ function reportCopy(options) {
       )}</p>
       ${
         options.summaryAttached
-          ? `<p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">A one-page summary is attached, with the sensory cards, Best Saturday, and the separate yes and no answers.</p>`
+          ? `<p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">A one-page PDF summary is attached, with the sensory cards, Best Saturday, and the separate yes and no answers.</p>`
           : ""
+      }
+      ${
+        options.fullReportAttached
+          ? `<p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">The full multi-page sensory report is also attached as a PDF. The link below downloads that full report so you can print it.</p>`
+          : options.summaryAttached
+            ? `<p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">Download the PDF to view or print it.</p>`
+            : ""
       }
       ${reportLinkBlock(options.reportUrl)}
       ${sectionsMarkup}

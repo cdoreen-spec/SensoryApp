@@ -798,16 +798,19 @@ function summaryFilename(pages) {
     .replace(/[^\w]+/g, "-")
     .replace(/^-|-$/g, "")
     .slice(0, 60);
-  return `${slug || "patient"}-therapist-summary.html`;
+  return `${slug || "patient"}-therapist-summary.pdf`;
 }
 
-function therapistSummaryAttachment(records) {
+async function therapistSummaryAttachment(records) {
   const pages = buildSummaryPages(records);
   if (!pages.length) return null;
+  const { renderTherapistSummaryPdf } = require("./therapist-summary-pdf");
+  const content = await renderTherapistSummaryPdf(pages);
+  if (!content.length) return null;
   return {
     filename: summaryFilename(pages),
-    content: renderTherapistSummaryHtml(pages),
-    contentType: "text/html; charset=utf-8",
+    content,
+    contentType: "application/pdf",
   };
 }
 
@@ -1029,11 +1032,12 @@ function renderCoupleScoreSummaryHtml(records) {
 </html>`;
 }
 
-function coupleScoreSummaryAttachment(records) {
+async function coupleScoreSummaryAttachment(records) {
   const pages = coupleScorePages(records);
   if (pages.length < 2) return null;
-  const html = renderCoupleScoreSummaryHtml(records);
-  if (!html) return null;
+  const { renderCoupleScoreSummaryPdf } = require("./therapist-summary-pdf");
+  const content = await renderCoupleScoreSummaryPdf(records);
+  if (!content.length) return null;
   const slug = pages
     .map((page) => page.name)
     .join("-and-")
@@ -1041,14 +1045,20 @@ function coupleScoreSummaryAttachment(records) {
     .replace(/^-|-$/g, "")
     .slice(0, 60);
   return {
-    filename: `${slug || "couple"}-sensory-scores.html`,
-    content: html,
-    contentType: "text/html; charset=utf-8",
+    filename: `${slug || "couple"}-sensory-scores.pdf`,
+    content,
+    contentType: "application/pdf",
   };
 }
 
 module.exports = {
+  artFile,
   buildSummaryPages,
+  copyFor,
+  coupleScorePages,
+  coupleScoreWord,
+  loadEngine,
+  practiceDetails,
   renderTherapistSummaryHtml,
   renderCoupleScoreSummaryHtml,
   therapistSummaryAttachment,

@@ -19,6 +19,13 @@ const STATUS = Object.freeze({
 
 const { buildEmailHtml, emailAttachments, questionnaireLinkText } = require("./email-layout");
 const { therapistSummaryAttachment, coupleScoreSummaryAttachment } = require("./therapist-summary");
+const {
+  fullReportAttachments,
+  renderFullReportPdf,
+  renderCombinedCoupleReportPdf,
+  reportFilename,
+  combinedCoupleFilename,
+} = require("./full-report-pdf");
 const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const STAFF_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 const RESET_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1022,19 +1029,33 @@ async function sendGmail({
       });
   let summaryFile = null;
   let coupleScoreFile = null;
+  let fullReportFiles = [];
   if ((kind || "") === "report") {
     try {
-      coupleScoreFile = coupleScoreSummaryAttachment(summaryRecords);
-      summaryFile = coupleScoreFile || therapistSummaryAttachment(summaryRecords);
+      coupleScoreFile = await coupleScoreSummaryAttachment(summaryRecords);
+      summaryFile = coupleScoreFile || (await therapistSummaryAttachment(summaryRecords));
     } catch (err) {
       console.error(`Therapist summary attachment failed: ${err.message}`);
     }
+    try {
+      fullReportFiles = await fullReportAttachments(summaryRecords);
+    } catch (err) {
+      console.error(`Full report attachment failed: ${err.message}`);
+    }
   }
-  const summaryNote = coupleScoreFile
-    ? "A one-page summary of each partner’s sensory scores is attached."
-    : summaryFile
-      ? "A one-page therapist summary is attached."
-      : "";
+  const summaryNote = [
+    coupleScoreFile
+      ? "A one-page PDF of each partner’s sensory scores is attached."
+      : summaryFile
+        ? "A one-page therapist summary PDF is attached."
+        : "",
+    fullReportFiles.length
+      ? "The full multi-page sensory report PDF is attached as well."
+      : "",
+    summaryFile || fullReportFiles.length ? "Download the PDF files to view or print them." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const template = {
     kind: kind || "",
     subject,
@@ -1052,6 +1073,7 @@ async function sendGmail({
     sections,
     reportUrl,
     summaryAttached: Boolean(summaryFile),
+    fullReportAttached: fullReportFiles.length > 0,
   };
   await transporter.sendMail({
     from: `"Soulful Sensory OT" <${fromUser}>`,
@@ -1060,7 +1082,7 @@ async function sendGmail({
     subject: String(subject || "Soulful Sensory OT"),
     text: [String(message || "").trim(), summaryNote].filter(Boolean).join("\n\n"),
     html: buildEmailHtml(template),
-    attachments: [...emailAttachments(), ...(summaryFile ? [summaryFile] : [])],
+    attachments: [...emailAttachments(), ...(summaryFile ? [summaryFile] : []), ...fullReportFiles],
   });
   return { provider: "gmail", to, name: name || "" };
 }
@@ -1181,7 +1203,7 @@ function completionReport(item, origin, state) {
   const reportUrl = buildServerReportUrl(item?.id, origin);
   const therapist = therapistCredit(state, item);
   const intro = reportUrl
-    ? "A sensory questionnaire has been completed. Open the link in this email to view this report."
+    ? "A sensory questionnaire has been completed. Open the link in this email to download the full multi-page report as a PDF you can print."
     : "A sensory questionnaire has been completed. This notice does not include scores. Open the patient register for the full profile.";
   const rows = [
     ["Name", name],
@@ -1234,8 +1256,55 @@ function coupleSlotRecord(session, partner) {
     answers: slot.answers,
     demographics: { name, ...(slot.demographics || {}) },
     coupleWork: slot.coupleWork || null,
+    patientUserId: session.patientUserId || slot.patientUserId || "",
     summary: { ...(slot.summary || {}), patientName: name },
   };
+}
+
+function storedAssessmentById(state, assessmentId) {
+  if (!assessmentId) return null;
+  return (state.assessments?.items || []).find((item) => item && item.id === assessmentId) || null;
+}
+
+function findCoupleSessionForReport(state, { coupleId = "", assessmentId = "" } = {}) {
+  const sessions = state.coupleSessions?.sessions || {};
+  if (coupleId && sessions[coupleId]) return sessions[coupleId];
+  if (!assessmentId) return null;
+  return (
+    Object.values(sessions).find((session) =>
+      ["a", "b"].some((partner) => session?.partners?.[partner]?.assessmentId === assessmentId)
+    ) || null
+  );
+}
+
+function couplePartnerRecordsForPdf(state, session) {
+  if (!session) return [];
+  return ["a", "b"]
+    .map((partner) => {
+      const slot = session.partners?.[partner] || {};
+      const stored = storedAssessmentById(state, slot.assessmentId);
+      if (stored?.answers) {
+        return {
+          ...stored,
+          respondent: "couple",
+          coupleId: session.id,
+          couplePartner: partner,
+          coupleWork: stored.coupleWork || slot.coupleWork || null,
+          patientUserId: stored.patientUserId || session.patientUserId || "",
+        };
+      }
+      return coupleSlotRecord(session, partner);
+    })
+    .filter(Boolean);
+}
+
+function staffCanReadCoupleReport(state, actor, session, records) {
+  if (actor.role === ROLES.admin) return true;
+  if (session?.patientUserId) {
+    const patient = (state.users || []).find((user) => user.id === session.patientUserId);
+    if (canAccessPatient(actor, patient)) return true;
+  }
+  return (records || []).length > 0 && records.every((record) => staffCanReadAssessment(state, actor, record));
 }
 
 function reportUrlFor(origin, assessmentId) {
@@ -1272,7 +1341,7 @@ async function emailCombinedCoupleReports(state, origin) {
       .filter(Boolean);
     const therapist = therapistCredit(state, { patientUserId: session.patientUserId });
     const intro =
-      "Both partners have finished. A one-page summary of each partner’s sensory scores is attached. Each link opens that partner’s saved report.";
+      "Both partners have finished. Each link downloads that partner’s full multi-page report as a PDF you can print. The combined couple report and each partner’s full report are also attached as PDFs.";
     const noticeRows = [
       ["Partner 1", nameA],
       ["Partner 2", nameB],
@@ -2617,6 +2686,75 @@ async function handleSendSnapshotGroup(state, body, origin, options = {}) {
   });
 }
 
+function staffCanReadAssessment(state, actor, record) {
+  if (!record) return false;
+  if (actor.role === ROLES.admin) return true;
+  if (!record.patientUserId) return false;
+  const patient = (state.users || []).find((user) => user.id === record.patientUserId);
+  return canAccessPatient(actor, patient);
+}
+
+async function handleFullReportPdf(state, body) {
+  const staff = requireStaff(state, body.sessionToken);
+  if (staff.error) return staff.error;
+
+  if (body.couple) {
+    const coupleId = String(body.coupleId || "").trim();
+    const assessmentId = String(body.assessmentId || "").trim();
+    const session = findCoupleSessionForReport(state, { coupleId, assessmentId });
+    let records = couplePartnerRecordsForPdf(state, session);
+    if (records.length < 2 && Array.isArray(body.records)) {
+      records = body.records.filter((record) => record && record.answers).slice(0, 2);
+    }
+    if (records.length < 2) {
+      return json(404, { ok: false, error: "That combined couple report could not be found." });
+    }
+    if (!staffCanReadCoupleReport(state, staff.actor, session, records)) {
+      return json(403, { ok: false, error: "This report is not available for this sign-in." });
+    }
+    const content = await renderCombinedCoupleReportPdf(records);
+    if (!content.length) {
+      return json(500, { ok: false, error: "The report PDF could not be prepared." });
+    }
+    return json(200, {
+      ok: true,
+      filename: combinedCoupleFilename(records),
+      contentType: "application/pdf",
+      content: content.toString("base64"),
+    });
+  }
+
+  const assessmentId = String(body.assessmentId || "").trim();
+  let stored = storedAssessmentById(state, assessmentId);
+  if (!stored && assessmentId) {
+    const session = findCoupleSessionForReport(state, { assessmentId });
+    stored = couplePartnerRecordsForPdf(state, session).find((record) => record.id === assessmentId) || null;
+  }
+  if (stored && !staffCanReadAssessment(state, staff.actor, stored) && staff.actor.role !== ROLES.admin) {
+    const session = findCoupleSessionForReport(state, {
+      coupleId: stored.coupleId || "",
+      assessmentId,
+    });
+    if (!staffCanReadCoupleReport(state, staff.actor, session, [stored])) {
+      return json(403, { ok: false, error: "This report is not available for this sign-in." });
+    }
+  }
+  const record = stored || (body.record && body.record.answers ? body.record : null);
+  if (!record?.answers) {
+    return json(404, { ok: false, error: "That report could not be found." });
+  }
+  const content = await renderFullReportPdf(record);
+  if (!content.length) {
+    return json(500, { ok: false, error: "The report PDF could not be prepared." });
+  }
+  return json(200, {
+    ok: true,
+    filename: reportFilename(record),
+    contentType: "application/pdf",
+    content: content.toString("base64"),
+  });
+}
+
 async function handleRecordActivity(state, body) {
   const { actor, error } = requireStaff(state, body.sessionToken);
   if (error) return error;
@@ -2700,6 +2838,7 @@ async function handleRequestUnlocked(body, { origin, allowSignInPreview, clientI
     if (action === "startInSession") return finish(await handleStartInSession(state, body));
     if (action === "endInSession") return finish(await handleEndInSession(state, body));
     if (action === "recordActivity") return finish(await handleRecordActivity(state, body));
+    if (action === "fullReportPdf") return finish(await handleFullReportPdf(state, body));
     if (action === "loginWithInvite") return finish(await handleLoginWithInvite(state, body));
     if (action === "register") return finish(await handleRegister(state, body));
     if (action === "hydrate") return finish(await handleHydrate(state, body));

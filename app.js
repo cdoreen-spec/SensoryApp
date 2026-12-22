@@ -76,6 +76,8 @@ const state = {
   viewingArchivedId: null,
   /** Report id from a completion-email link (?report=), opened after sign-in. */
   pendingReportId: null,
+  /** After an email report link opens, download the full report as a printable PDF. */
+  downloadReportAfterOpen: false,
   /** Assessment id for the questionnaire currently in progress (incomplete until results). */
   inProgressAssessmentId: null,
   archiveReadOnly: false,
@@ -1188,6 +1190,10 @@ function summaryRecordForEmail(record) {
     lifeContext: record.lifeContext || "",
     completedAt: record.completedAt || "",
     idealSaturday: record.idealSaturday || "",
+    sensoryChange: record.sensoryChange || "",
+    coupleId: record.coupleId || "",
+    couplePartner: record.couplePartner || "",
+    coupleWork: record.coupleWork || null,
     answers: record.answers,
     demographics: {
       name: record.demographics?.name || "",
@@ -1224,11 +1230,23 @@ function coupleSummaryRecords(session) {
             lifeContext: "",
             completedAt: slot.completedAt || "",
             idealSaturday: slot.idealSaturday || "",
+            sensoryChange: slot.sensoryChange || "",
+            coupleId: sess.id || "",
+            couplePartner: partner,
+            coupleWork: slot.coupleWork || null,
             answers: slot.answers,
             demographics: slot.demographics || { name: slot.label || "" },
             summary: { patientName: slot.label || slot.demographics?.name || "" },
           };
-      return summaryRecordForEmail(source);
+      const payload = summaryRecordForEmail(source);
+      if (!payload) return null;
+      return {
+        ...payload,
+        coupleId: source.coupleId || sess.id || "",
+        couplePartner: source.couplePartner || partner,
+        coupleWork: source.coupleWork || slot.coupleWork || null,
+        sensoryChange: source.sensoryChange || slot.sensoryChange || "",
+      };
     })
     .filter(Boolean);
 }
@@ -3225,6 +3243,9 @@ function applyAssessmentRecord(record, options = {}) {
   state.sensoryChange = record.sensoryChange || "";
   state.idealSaturday = record.idealSaturday || "";
   state.coupleWork = normalizeCoupleWork(record.coupleWork);
+  state.coupleId = record.respondent === "couple" ? record.coupleId || state.coupleId || null : null;
+  state.couplePartner = record.respondent === "couple" ? record.couplePartner || null : null;
+  state.coupleShowMerge = false;
   state.sharingConsent = { ...(record.sharingConsent || {}) };
   state.contactPreference = record.contactPreference || null;
   state.therapistInsights = String(record.therapistInsights || "");
@@ -4929,7 +4950,7 @@ function profileLabelPlain(meta) {
 }
 
 function completionNoticeIntro() {
-  return "A sensory questionnaire has been completed. The summary below is the report. The link opens this report so you can read it, save it, or send the file.";
+  return "A sensory questionnaire has been completed. The link downloads the full multi-page report as a PDF you can print.";
 }
 
 function buildSavedReportUrl(assessmentId) {
@@ -4955,6 +4976,36 @@ function clearReportLinkFromUrl() {
   window.history.replaceState({}, "", next || "/");
 }
 
+function assessmentRecordForReportLink(id) {
+  const stored = getAssessmentById(id);
+  if (stored) return stored;
+  const sessions = readCoupleSessionsMap();
+  for (const session of Object.values(sessions)) {
+    for (const partner of ["a", "b"]) {
+      const slot = session?.partners?.[partner];
+      if (!slot || slot.assessmentId !== id || !slot.answers) continue;
+      const name = String(slot.label || slot.demographics?.name || "").trim();
+      return {
+        id,
+        respondent: "couple",
+        language: slot.language || "en",
+        lifeContext: "",
+        coupleId: session.id,
+        couplePartner: partner,
+        status: "complete",
+        completedAt: slot.completedAt || "",
+        idealSaturday: slot.idealSaturday || "",
+        sensoryChange: slot.sensoryChange || "",
+        answers: slot.answers,
+        demographics: { name, ...(slot.demographics || {}) },
+        coupleWork: slot.coupleWork || null,
+        summary: { ...(slot.summary || {}), patientName: name },
+      };
+    }
+  }
+  return null;
+}
+
 function openReportFromEmailLink() {
   const id = String(state.pendingReportId || "").trim();
   if (!id) return false;
@@ -4965,7 +5016,7 @@ function openReportFromEmailLink() {
   }
   initTherapistPrefs();
   state.clinicianUnlocked = true;
-  const record = getAssessmentById(id);
+  const record = assessmentRecordForReportLink(id);
   if (!record || isIncompleteAssessment(record)) {
     state.pendingReportId = null;
     state.view = "dashboard";
@@ -4976,8 +5027,18 @@ function openReportFromEmailLink() {
     return false;
   }
   state.pendingReportId = null;
+  state.downloadReportAfterOpen = true;
   applyAssessmentRecord(record, { reportLength: REPORT_LENGTH.full });
   return true;
+}
+
+function maybeDownloadReportFromEmailLink() {
+  if (!state.downloadReportAfterOpen) return;
+  if (!sensoryReportIsOpen()) return;
+  state.downloadReportAfterOpen = false;
+  queueMicrotask(() => {
+    downloadSensoryReportFile({ couple: Boolean(state.coupleShowMerge) });
+  });
 }
 
 function trailCharacterSummary(lean) {
@@ -5899,8 +5960,8 @@ function buildCoupleCombinedResultsReport(session = null) {
     .filter(Boolean);
   const reportUrl = partnerReports[0]?.url || "";
   const intro = partnerReports.length
-    ? "Both partners have finished. A one-page summary of each partner’s sensory scores is attached. The link opens this report so you can read it, save it, or send the file."
-    : "Both partners have finished. A one-page summary of each partner’s sensory scores is attached.";
+    ? "Both partners have finished. Each link downloads that partner’s full multi-page report as a PDF you can print. The combined couple report and each partner’s full report are also attached as PDFs."
+    : "Both partners have finished. The combined couple report and each partner’s full multi-page report are attached as PDFs you can print.";
   const noticeRows = [
     ["Partner 1", nameA],
     ["Partner 2", nameB],
@@ -14445,15 +14506,15 @@ function reportDownloadFilename() {
       .replace(/\s+/g, "-")
       .slice(0, 60) || "sensory-report";
   const date = new Date().toISOString().slice(0, 10);
-  return `${name}-sensory-report-${date}.html`;
+  return `${name}-sensory-report-${date}.pdf`;
 }
 
 function reportFileReadyMessage(shared) {
   if (shared) return "";
   if (state.language === "af") {
-    return "Die verslaglêer is op hierdie toestel gestoor. Maak dit oop, of heg dit aan ’n e-pos of WhatsApp.";
+    return "Die PDF-verslag is op hierdie toestel gestoor. Maak dit oop en druk dit, of heg dit aan ’n e-pos of WhatsApp.";
   }
-  return "The report file is saved on this device. Open it, or attach it in email or WhatsApp.";
+  return "The report PDF is saved on this device. Open it and print it, or attach it in email or WhatsApp.";
 }
 
 function showReportFileNotice(message) {
@@ -14579,7 +14640,7 @@ async function buildPortableReportHtml({ couple = false } = {}) {
   await inlineReportImages(clone);
   const screenPrintCss = css.replace(/@media print/g, "@media screen");
   const fontLink = document.querySelector('link[href*="fonts.googleapis.com"]');
-  const title = reportDownloadFilename().replace(/\.html$/, "");
+  const title = reportDownloadFilename().replace(/\.pdf$/, "");
   return `<!DOCTYPE html>
 <html lang="${escapeHtml(document.documentElement.lang || "en")}">
 <head>
@@ -14597,17 +14658,80 @@ ${clone.outerHTML}
 </html>`;
 }
 
+function currentReportRecordForPdf() {
+  const id = state.viewingArchivedId || state.inProgressAssessmentId || "";
+  const saved = id ? getAssessmentById(id) : null;
+  if (saved?.answers) return saved;
+  return {
+    id: id || "report",
+    respondent: state.respondent,
+    language: state.language,
+    lifeContext: state.lifeContext,
+    coupleId: state.coupleId || "",
+    couplePartner: state.couplePartner || "",
+    completedAt: state.completedAt,
+    idealSaturday: state.idealSaturday || "",
+    sensoryChange: state.sensoryChange || "",
+    coupleWork: state.coupleWork || null,
+    answers: state.answers,
+    demographics: state.demographics || {},
+    summary: { patientName: assessmentCompleterName() },
+  };
+}
+
+function coupleReportRecordsForPdf() {
+  const session = state.coupleId ? getCoupleSession(state.coupleId) : null;
+  const fromSession = coupleSummaryRecords(session);
+  if (fromSession.length >= 2) return fromSession;
+  return [];
+}
+
+function pdfBlobFromBase64(content) {
+  const binary = atob(String(content || ""));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: "application/pdf" });
+}
+
 async function prepareSensoryReportFile({ couple = false } = {}) {
-  const html = await buildPortableReportHtml({ couple });
-  const filename = reportDownloadFilename();
-  const file = new File([html], filename, { type: "text/html" });
-  return { html, filename, file };
+  if (typeof SsotBackend === "undefined" || !SsotBackend.fullReportPdf) {
+    throw new Error("The practice server is not connected.");
+  }
+  const wantsCouple = Boolean(couple || state.coupleShowMerge);
+  if (wantsCouple) {
+    const records = coupleReportRecordsForPdf();
+    const data = await SsotBackend.fullReportPdf({
+      couple: true,
+      coupleId: state.coupleId || "",
+      assessmentId: records[0]?.id || "",
+      records,
+    });
+    if (!data?.ok || !data.content) {
+      throw new Error(data?.error || "The report PDF could not be prepared.");
+    }
+    const blob = pdfBlobFromBase64(data.content);
+    const filename = data.filename || reportDownloadFilename();
+    const file = new File([blob], filename, { type: "application/pdf" });
+    return { blob, filename, file };
+  }
+  const record = currentReportRecordForPdf();
+  const data = await SsotBackend.fullReportPdf({
+    assessmentId: record.id && record.id !== "report" ? record.id : "",
+    record,
+  });
+  if (!data?.ok || !data.content) {
+    throw new Error(data?.error || "The report PDF could not be prepared.");
+  }
+  const blob = pdfBlobFromBase64(data.content);
+  const filename = data.filename || reportDownloadFilename();
+  const file = new File([blob], filename, { type: "application/pdf" });
+  return { blob, filename, file };
 }
 
 function reportShareData(file, filename) {
   return {
     files: [file],
-    title: filename.replace(/\.html$/, "").replace(/-/g, " "),
+    title: filename.replace(/\.pdf$/, "").replace(/-/g, " "),
     text: "Sensory report from Soulful Sensory OT",
   };
 }
@@ -14633,10 +14757,17 @@ async function withSensoryReportFile(task) {
   }
 }
 
+function sensoryReportIsOpen() {
+  if (state.view !== "questionnaire") return false;
+  if (state.coupleShowMerge) return true;
+  return STEPS[state.step]?.type === "results";
+}
+
 async function downloadSensoryReportFile({ couple = false } = {}) {
+  if (!sensoryReportIsOpen()) return;
   await withSensoryReportFile(async () => {
-    const { html, filename } = await prepareSensoryReportFile({ couple });
-    triggerReportFileDownload(new Blob([html], { type: "text/html" }), filename);
+    const { blob, filename } = await prepareSensoryReportFile({ couple });
+    triggerReportFileDownload(blob, filename);
     notifyReportDownloaded();
     showReportFileNotice(reportFileReadyMessage(false));
   });
@@ -14644,7 +14775,7 @@ async function downloadSensoryReportFile({ couple = false } = {}) {
 
 async function shareReportOnWhatsApp({ couple = false } = {}) {
   await withSensoryReportFile(async () => {
-    const { html, filename, file } = await prepareSensoryReportFile({ couple });
+    const { blob, filename, file } = await prepareSensoryReportFile({ couple });
     const shareData = reportShareData(file, filename);
     if (navigator.canShare && navigator.canShare(shareData)) {
       try {
@@ -14655,7 +14786,7 @@ async function shareReportOnWhatsApp({ couple = false } = {}) {
         if (err && err.name === "AbortError") return;
       }
     }
-    triggerReportFileDownload(new Blob([html], { type: "text/html" }), filename);
+    triggerReportFileDownload(blob, filename);
     notifyReportDownloaded();
     showReportFileNotice(
       state.language === "af"
@@ -14667,7 +14798,7 @@ async function shareReportOnWhatsApp({ couple = false } = {}) {
 
 async function saveOrShareSensoryReport({ couple = false } = {}) {
   await withSensoryReportFile(async () => {
-    const { html, filename, file } = await prepareSensoryReportFile({ couple });
+    const { blob, filename, file } = await prepareSensoryReportFile({ couple });
     const shareData = reportShareData(file, filename);
     if (navigator.canShare && navigator.canShare(shareData)) {
       try {
@@ -14678,7 +14809,7 @@ async function saveOrShareSensoryReport({ couple = false } = {}) {
         if (err && err.name === "AbortError") return;
       }
     }
-    triggerReportFileDownload(new Blob([html], { type: "text/html" }), filename);
+    triggerReportFileDownload(blob, filename);
     notifyReportDownloaded();
     showReportFileNotice(reportFileReadyMessage(false));
   });
@@ -19785,6 +19916,7 @@ function bindEvents() {
       state.authForm.confirmPassword = "";
       routeAfterAuth(result.user);
       render({ scrollToTop: true });
+      maybeDownloadReportFromEmailLink();
       return;
     }
 
@@ -19813,6 +19945,7 @@ function bindEvents() {
       state.authForm.confirmPassword = "";
       routeAfterAuth(result.user);
       render({ scrollToTop: true });
+      maybeDownloadReportFromEmailLink();
       return;
     }
 
@@ -20009,6 +20142,7 @@ function bindEvents() {
       }
       routeAfterAuth(result.user);
       render({ scrollToTop: true });
+      maybeDownloadReportFromEmailLink();
       return;
     }
 
@@ -20281,6 +20415,7 @@ async function bootApp() {
   openCoupleMergeFromLocation();
   if (typeof Hospital !== "undefined" && Hospital.resumeKiosk && !state.snapshotPreview) Hospital.resumeKiosk();
   render();
+  maybeDownloadReportFromEmailLink();
   if (!needsScoringFirst) loadDeferredAppScripts();
   else {
     loadScript("vendor/qrcode.js?v=20261217a").catch(() => {});

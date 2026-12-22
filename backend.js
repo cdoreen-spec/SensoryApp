@@ -511,6 +511,18 @@ const SsotBackend = (() => {
     clearPatientDevice();
   }
 
+  async function fullReportPdf({ assessmentId = "", record = null, couple = false, coupleId = "", records = null } = {}) {
+    return request({
+      action: "fullReportPdf",
+      sessionToken: getSessionToken(),
+      assessmentId,
+      record,
+      couple: Boolean(couple),
+      coupleId,
+      records,
+    });
+  }
+
   async function practiceAction(action, fields = {}) {
     if (getSessionToken()) {
       try {
@@ -667,6 +679,7 @@ const SsotBackend = (() => {
     flush,
     noteChanged,
     practiceAction,
+    fullReportPdf,
     startInSession,
     endInSession,
     wipeLocalClinical,

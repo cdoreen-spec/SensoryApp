@@ -4,8 +4,8 @@
 
 [functions]
   node_bundler = "esbuild"
-  included_files = ["server/**", "assets/email/**", "tour/tour-config.js", "questions.js", "scoring.js"]
-  external_node_modules = ["nodemailer", "@netlify/blobs"]
+  included_files = ["server/**", "assets/email/**", "assets/logo.png", "assets/front-page-sensory-trail.png", "assets/profile-adult-home.png", "assets/profile-adult-work.png", "assets/profile-parent-flowers.png", "assets/profile-teen-home.png", "assets/profile-teen-school.png", "assets/sensory-trail-profile.png", "assets/sensory-description-observer.png", "assets/sensory-description-adaptor.png", "assets/sensory-description-explorer.png", "tour/tour-config.js", "questions.js", "scoring.js"]
+  external_node_modules = ["nodemailer", "@netlify/blobs", "pdfkit"]
 
 [[redirects]]
   from = "/api/ssot"
