@@ -61,7 +61,7 @@ Within each sensory system the app compares the share of low-threshold questions
 
 ## Results email (every completed screening)
 
-When someone finishes an **adult**, **teenager**, or **parent** sensory screening (from the home pathway or an invite link), a short notice is emailed to `clinicianEmail` in `config.js` (default: `soulfulsensoryot@gmail.com`). The email includes a one-page PDF summary. Download that attachment to view or print it. The full report stays in the app.
+When someone finishes an **adult**, **teenager**, or **parent** sensory screening (from the home pathway or an invite link), a short notice is emailed to `clinicianEmail` in `config.js` (default: `soulfulsensoryot@gmail.com`). The link in that email opens the full multi-page report and downloads it as a PDF you can print. The email also includes a one-page PDF summary and the full multi-page report as PDF attachments.
 
 Emails go out from Gmail through the practice server. Set `GMAIL_APP_PASSWORD` in `.env` (local) or Netlify. Optional: set `deliveryProvider: "web3forms"` with an access key, or `"none"` to turn emails off.
 
@@ -87,9 +87,9 @@ Completed screenings are also saved in **this browser** so you can reopen and pr
 1. **Sign in** as admin (seeded from `config.js`) or as an approved therapist — you land on the **Patient dashboard**.
 2. Or open **Therapist dashboard** on the home page / `?dashboard=1`, and sign in as admin or therapist.
 3. Each row shows the patient name, assessment date, overall pattern, and sense-by-sense chips.
-4. **View results** opens the full packet; **Download report** opens the print dialog (choose “Save as PDF” if you want a file).
+4. **View results** opens the full packet; **Download report** saves the full multi-page report as a PDF you can print.
 
-Note: the patient register on the server is the clinical record. A completion notice is emailed with a printable one-page PDF summary. Resume drafts in the browser are cleared when a screening is finished.
+Note: the patient register on the server is the clinical record. A completion notice is emailed with a printable one-page PDF summary and the full multi-page report PDF. Resume drafts in the browser are cleared when a screening is finished.
 
 ## Send to patients (clinician invites)
 

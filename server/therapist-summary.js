@@ -1057,6 +1057,7 @@ module.exports = {
   copyFor,
   coupleScorePages,
   coupleScoreWord,
+  loadEngine,
   practiceDetails,
   renderTherapistSummaryHtml,
   renderCoupleScoreSummaryHtml,
