@@ -170,6 +170,12 @@ function publicUser(user) {
     emailKept: user.emailKept === true,
     ageGroup: user.ageGroup || "",
     linkConsumedAt: user.linkConsumedAt || null,
+    questionnaireTokens:
+      user.role === AUTH_ROLES.therapist && user.questionnaireTokens != null && user.questionnaireTokens !== ""
+        ? Math.max(0, Math.floor(Number(user.questionnaireTokens) || 0))
+        : null,
+    questionnaireTokensUsed:
+      user.role === AUTH_ROLES.therapist ? Math.max(0, Math.floor(Number(user.questionnaireTokensUsed) || 0)) : null,
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt || null,
     updatedAt: user.updatedAt || null,
@@ -714,6 +720,13 @@ async function createPatientAccount({
   ) {
     return { ok: false, error: "Sign in as a therapist to create a patient account." };
   }
+  const staffRecord = getUsers().find((entry) => entry.id === actor.id) || actor;
+  if (staffRecord.role === AUTH_ROLES.therapist) {
+    const remaining = therapistTokenBalance(staffRecord);
+    if (remaining === 0) {
+      return { ok: false, error: "No questionnaire tokens left. Ask the admin to add more before allocating another questionnaire." };
+    }
+  }
 
   const isAdmin = actor.role === AUTH_ROLES.admin;
   const patientCategory = !isAdmin || category === "hospital" ? "hospital" : "private";
@@ -813,6 +826,7 @@ async function createPatientAccount({
 
   const users = getUsers();
   users.push(user);
+  if (staffRecord.role === AUTH_ROLES.therapist) consumeTherapistTokenLocal(users, staffRecord.id);
   saveUsers(users);
 
   return {
@@ -1345,7 +1359,24 @@ function formatAuthDate(iso) {
   }
 }
 
-async function createTherapistAccount({ name, email, password, phone = "" }) {
+function therapistTokenBalance(user) {
+  if (!user || user.role !== AUTH_ROLES.therapist) return null;
+  if (user.questionnaireTokens == null || user.questionnaireTokens === "") return null;
+  const value = Number(user.questionnaireTokens);
+  if (!Number.isFinite(value)) return null;
+  return Math.max(0, Math.floor(value));
+}
+
+function consumeTherapistTokenLocal(users, therapistId) {
+  const therapist = users.find((entry) => entry.id === therapistId);
+  const remaining = therapistTokenBalance(therapist);
+  if (!therapist || remaining == null) return;
+  therapist.questionnaireTokens = Math.max(0, remaining - 1);
+  therapist.questionnaireTokensUsed = Math.max(0, Math.floor(Number(therapist.questionnaireTokensUsed) || 0)) + 1;
+  therapist.updatedAt = new Date().toISOString();
+}
+
+async function createTherapistAccount({ name, email, password, phone = "", questionnaireTokens = "" }) {
   const actor = getCurrentUser();
   if (!actor || actor.role !== AUTH_ROLES.admin || actor.status !== AUTH_STATUS.active) {
     return { ok: false, error: "Only the admin can add a therapist." };
@@ -1364,6 +1395,11 @@ async function createTherapistAccount({ name, email, password, phone = "" }) {
   if (findStaffByEmail(normalizedEmail)) {
     return { ok: false, error: "A staff account with this email already exists." };
   }
+  const tokens =
+    questionnaireTokens === "" || questionnaireTokens == null ? null : Number(questionnaireTokens);
+  if (tokens != null && (!Number.isInteger(tokens) || tokens < 0)) {
+    return { ok: false, error: "Enter a whole number of questionnaire tokens, or leave it blank for unlimited." };
+  }
   if (practiceServerReady() && typeof SsotBackend.practiceAction === "function") {
     try {
       const remote = await SsotBackend.practiceAction("createTherapist", {
@@ -1371,6 +1407,7 @@ async function createTherapistAccount({ name, email, password, phone = "" }) {
         email: normalizedEmail,
         password: trimmedPassword,
         phone: String(phone || "").trim(),
+        questionnaireTokens: tokens,
       });
       return remote?.ok ? remote : { ok: false, error: remote?.error || "Could not add the therapist." };
     } catch (err) {
@@ -1389,6 +1426,8 @@ async function createTherapistAccount({ name, email, password, phone = "" }) {
     salt,
     passwordHash: await hashPassword(trimmedPassword, salt),
     passwordCustomized: true,
+    questionnaireTokens: tokens,
+    questionnaireTokensUsed: 0,
     createdAt: new Date().toISOString(),
     lastLoginAt: null,
     updatedAt: new Date().toISOString(),
@@ -1399,14 +1438,14 @@ async function createTherapistAccount({ name, email, password, phone = "" }) {
   return { ok: true, user: publicUser(user), password: trimmedPassword };
 }
 
-async function manageTherapistAccount({ userId, op, password = "" }) {
+async function manageTherapistAccount({ userId, op, password = "", tokens = "" }) {
   const actor = getCurrentUser();
   if (!actor || actor.role !== AUTH_ROLES.admin) {
     return { ok: false, error: "Only the admin can change therapist accounts." };
   }
   if (practiceServerReady() && typeof SsotBackend.practiceAction === "function") {
     try {
-      const remote = await SsotBackend.practiceAction("manageTherapist", { userId, op, password });
+      const remote = await SsotBackend.practiceAction("manageTherapist", { userId, op, password, tokens });
       return remote?.ok ? remote : { ok: false, error: remote?.error || "Could not update the therapist." };
     } catch (err) {
       return { ok: false, error: err?.message || "Could not reach the practice server." };
@@ -1428,6 +1467,15 @@ async function manageTherapistAccount({ userId, op, password = "" }) {
     target.salt = createSalt();
     target.passwordHash = await hashPassword(nextPassword, target.salt);
     target.passwordCustomized = true;
+  } else if (op === "addTokens" || op === "setTokens") {
+    const amount = Number(tokens);
+    if (!Number.isInteger(amount) || amount < 0) {
+      return { ok: false, error: "Enter a whole number of questionnaire tokens." };
+    }
+    if (op === "addTokens" && amount < 1) return { ok: false, error: "Add at least 1 questionnaire token." };
+    const current = therapistTokenBalance(target);
+    target.questionnaireTokens = op === "setTokens" ? amount : current == null ? amount : current + amount;
+    if (target.questionnaireTokensUsed == null) target.questionnaireTokensUsed = 0;
   } else {
     return { ok: false, error: "Unknown therapist action." };
   }
@@ -1513,4 +1561,5 @@ const Auth = {
   statusLabel,
   formatAuthDate,
   publicUser,
+  therapistTokenBalance,
 };

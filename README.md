@@ -67,7 +67,7 @@ Emails go out from Gmail through the practice server. Set `GMAIL_APP_PASSWORD` i
 
 ## Hospital and private patients
 
-Cayley is the only admin. She signs in with the same email and `ADMIN_PASSWORD` as before. In **Admin → Therapists** she adds each occupational therapist with their own email and password. Only she can deactivate, remove, or reset those accounts.
+Cayley is the only admin. She signs in with the same email and `ADMIN_PASSWORD` as before. In **Admin → Therapists** she adds each occupational therapist with their own email and password, and a number of questionnaire tokens. Each patient a therapist adds uses one token. The therapist sees how many tokens are left. Only the admin can add tokens, deactivate, remove, or reset those accounts.
 
 Hospital patients are stored under a **client code** (for example MHF-0142) instead of a name. Adding a hospital patient creates a new code automatically, and that code is not reused. Private patients are still added by name. A phone number stays optional.
 
@@ -76,7 +76,7 @@ Hospital patients are stored under a **client code** (for example MHF-0142) inst
 
 A therapist can start the questionnaire on the facility device (**Start in session**). The screen shows only the questionnaire. **Hand the device back** locks it until a therapist signs in again. They can also email a link (the address is not saved unless **Keep this email on the record** is ticked), copy a link with a QR code, print a paper questionnaire, or type paper answers in afterwards.
 
-Links expire after `LINK_EXPIRY_DAYS` (default 7) and again when the questionnaire is finished. **Admin → Activity** lists who created a patient, sent a link, or opened or downloaded a report.
+Links expire after `LINK_EXPIRY_DAYS` (default 7) and again when the questionnaire is finished. The patient register shows which therapist allocated each questionnaire. **Admin → Activity** lists who created a patient, sent a link, or opened or downloaded a report. When a questionnaire is finished, the completion notice is emailed to `soulfulsensoryot@gmail.com` and to the therapist who allocated it.
 
 After you pull this update on the server: copy any new lines from `.env.example` (email is unchanged if Gmail is already set; optional `LINK_EXPIRY_DAYS` and SMTP settings), then restart `node server/local-api.js`. Existing patients stay on the register as private patients, and Cayley’s sign-in stays the admin. No separate migration command is required.
 
