@@ -430,6 +430,92 @@ test("links expire after completion and therapists can be reset", async () => {
   assert.equal(blocked.status, 403);
 });
 
+test("a therapist uses one token per allocated questionnaire", async () => {
+  const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  const created = await handleRequest({
+    action: "createTherapist",
+    sessionToken: admin.token,
+    name: "Token Therapist",
+    email: "tokens@example.com",
+    password: "token-secret",
+    questionnaireTokens: 1,
+  });
+  assert.equal(created.status, 200, created.body.error);
+  assert.equal(created.body.user.questionnaireTokens, 1);
+
+  const therapist = await login("tokens@example.com", "token-secret");
+  assert.equal(therapist.user.questionnaireTokens, 1);
+
+  const first = await handleRequest({
+    action: "push",
+    sessionToken: therapist.token,
+    users: [
+      {
+        id: "token-patient-1",
+        role: "patient",
+        category: "hospital",
+        questionnaireType: "adult",
+        lifeContext: "home",
+      },
+    ],
+  });
+  assert.equal(first.status, 200, first.body.error);
+  assert.equal(first.body.users.some((user) => user.id === "token-patient-1"), true);
+  const afterFirst = first.body.users.find((user) => user.email === "tokens@example.com");
+  assert.equal(afterFirst.questionnaireTokens, 0);
+  assert.equal(afterFirst.questionnaireTokensUsed, 1);
+
+  const blocked = await handleRequest({
+    action: "push",
+    sessionToken: therapist.token,
+    users: [
+      {
+        id: "token-patient-2",
+        role: "patient",
+        category: "hospital",
+        questionnaireType: "teen",
+        lifeContext: "school",
+      },
+    ],
+  });
+  assert.equal(blocked.status, 200, blocked.body.error);
+  assert.equal(blocked.body.users.some((user) => user.id === "token-patient-2"), false);
+
+  const topped = await handleRequest({
+    action: "manageTherapist",
+    sessionToken: admin.token,
+    userId: therapist.user.id,
+    op: "addTokens",
+    tokens: 3,
+  });
+  assert.equal(topped.status, 200, topped.body.error);
+  assert.equal(topped.body.user.questionnaireTokens, 3);
+
+  const second = await handleRequest({
+    action: "push",
+    sessionToken: therapist.token,
+    users: [
+      {
+        id: "token-patient-2",
+        role: "patient",
+        category: "hospital",
+        questionnaireType: "teen",
+        lifeContext: "school",
+      },
+    ],
+  });
+  assert.equal(second.status, 200, second.body.error);
+  assert.equal(second.body.users.some((user) => user.id === "token-patient-2"), true);
+  const afterSecond = second.body.users.find((user) => user.email === "tokens@example.com");
+  assert.equal(afterSecond.questionnaireTokens, 2);
+  assert.equal(afterSecond.questionnaireTokensUsed, 2);
+
+  const adminAgain = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  const patient = adminAgain.users.find((user) => user.id === "token-patient-1");
+  assert.equal(patient.createdByUserId, therapist.user.id);
+  assert.equal(patient.createdByName, "Token Therapist");
+});
+
 test("a group snapshot send does not store the addresses", async () => {
   const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
   const sent = await handleRequest({

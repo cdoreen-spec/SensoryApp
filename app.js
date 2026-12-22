@@ -110,6 +110,7 @@ const state = {
   viewerNotice: null,
   viewerCopyStatus: null, // null | copied
   dashboardSearch: "",
+  dashboardTherapistFilter: "",
   dashboardNotice: null,
   dashboardTab: "register", // register | preferences | create
   patientCategoryTab: "private", // private | hospital
@@ -245,7 +246,7 @@ function practiceNotifyEmail() {
   return "soulfulsensoryot@gmail.com";
 }
 
-function screeningTherapistLabel(patientUserId) {
+function screeningTherapistRecord(patientUserId) {
   const users = typeof Auth !== "undefined" && Auth.listUsers ? Auth.listUsers() : [];
   const sessionUser = typeof currentAuthUser === "function" ? currentAuthUser() : null;
   const patient =
@@ -256,11 +257,52 @@ function screeningTherapistLabel(patientUserId) {
     : null;
   const name = String(creator?.name || patient?.createdByName || "").trim();
   const email = String(creator?.email || patient?.createdByEmail || "").trim();
-  if (name || email) return [name, email].filter(Boolean).join(" · ");
+  const role = creator?.role || "";
+  if (name || email) return { id: creator?.id || patient?.createdByUserId || "", name, email, role };
   if (sessionUser && sessionUser.role && sessionUser.role !== "patient") {
-    return [sessionUser.name, sessionUser.email].filter(Boolean).join(" · ");
+    return { id: sessionUser.id || "", name: sessionUser.name || "", email: sessionUser.email || "", role: sessionUser.role };
   }
+  return { id: "", name: "", email: "", role: "" };
+}
+
+function screeningTherapistLabel(patientUserId) {
+  const therapist = screeningTherapistRecord(patientUserId);
+  if (therapist.name || therapist.email) return [therapist.name, therapist.email].filter(Boolean).join(" · ");
   return "";
+}
+
+function allocatingTherapistEmail(patientUserId) {
+  const therapist = screeningTherapistRecord(patientUserId);
+  const email = String(therapist.email || "")
+    .trim()
+    .toLowerCase();
+  if (therapist.role && therapist.role !== "therapist") return "";
+  if (!email || email === practiceNotifyEmail()) return "";
+  return email;
+}
+
+function reportEmailRecipients(patientUserId) {
+  const emails = [practiceNotifyEmail()];
+  const therapistEmail = allocatingTherapistEmail(patientUserId);
+  if (therapistEmail) emails.push(therapistEmail);
+  return emails;
+}
+
+async function sendReportToPracticeAndTherapist(payload, patientUserId) {
+  const recipients = reportEmailRecipients(patientUserId);
+  let last = null;
+  for (const to of recipients) {
+    last = await sendViaGmailBackend({ ...payload, to });
+  }
+  return { result: last, recipients };
+}
+
+function currentReportPatientUserId() {
+  const id = state.viewingArchivedId || state.inProgressAssessmentId;
+  const stored = id && typeof getAssessmentById === "function" ? getAssessmentById(id) : null;
+  if (stored?.patientUserId) return stored.patientUserId;
+  const user = typeof currentAuthUser === "function" ? currentAuthUser() : null;
+  return user?.role === "patient" ? user.id : "";
 }
 
 function isPainPathwayEnabled() {
@@ -1383,21 +1425,24 @@ async function emailArchivedReportToClinician(record) {
   });
   const intro = completionNoticeIntro();
   const profileBit = summary.overallLabel ? ` — ${summary.overallLabel}` : "";
-  state.dashboardNotice = `Sending the report to ${practiceNotifyEmail()}…`;
+  const recipients = reportEmailRecipients(record.patientUserId);
+  state.dashboardNotice = `Sending the report to ${recipients.join(" and ")}…`;
   render();
   try {
-    await sendViaGmailBackend({
-      to: practiceNotifyEmail(),
-      subject: `Completed: ${name} — Sensory screening${profileBit}`,
-      message: formatCompletionEmailText(intro, sections),
-      name,
-      kind: "report",
-      intro,
-      sections,
-      reportUrl,
-      summaryRecords: [summaryRecordForEmail(record)].filter(Boolean),
-    });
-    state.dashboardNotice = `Report emailed to ${practiceNotifyEmail()}.`;
+    await sendReportToPracticeAndTherapist(
+      {
+        subject: `Completed: ${name} — Sensory screening${profileBit}`,
+        message: formatCompletionEmailText(intro, sections),
+        name,
+        kind: "report",
+        intro,
+        sections,
+        reportUrl,
+        summaryRecords: [summaryRecordForEmail(record)].filter(Boolean),
+      },
+      record.patientUserId
+    );
+    state.dashboardNotice = `Report emailed to ${recipients.join(" and ")}.`;
   } catch (err) {
     const classified = classifyDeliveryError(err, "Could not email the report");
     state.dashboardNotice = classified.message;
@@ -1414,21 +1459,24 @@ async function emailOpenReportToClinician() {
     render();
     return;
   }
-  state.dashboardNotice = `Sending the report to ${practiceNotifyEmail()}…`;
+  const recipients = reportEmailRecipients(currentReportPatientUserId());
+  state.dashboardNotice = `Sending the report to ${recipients.join(" and ")}…`;
   render();
   try {
-    await sendViaGmailBackend({
-      to: practiceNotifyEmail(),
-      subject: report.subject,
-      message: report.text,
-      name: assessmentCompleterName(),
-      kind: "report",
-      intro: report.intro,
-      sections: report.sections,
-      reportUrl: report.reportUrl,
-      summaryRecords: summaryRecordsForOpenReport(),
-    });
-    state.dashboardNotice = `Report emailed to ${practiceNotifyEmail()}.`;
+    await sendReportToPracticeAndTherapist(
+      {
+        subject: report.subject,
+        message: report.text,
+        name: assessmentCompleterName(),
+        kind: "report",
+        intro: report.intro,
+        sections: report.sections,
+        reportUrl: report.reportUrl,
+        summaryRecords: summaryRecordsForOpenReport(),
+      },
+      currentReportPatientUserId()
+    );
+    state.dashboardNotice = `Report emailed to ${recipients.join(" and ")}.`;
   } catch (err) {
     const classified = classifyDeliveryError(err, "Could not email the report");
     state.dashboardNotice = classified.message;
@@ -5254,8 +5302,8 @@ async function sendResultsEmail(report) {
 
   let gmail = null;
   try {
-    gmail = await sendViaGmailBackend({
-      to: practiceNotifyEmail(),
+    const staff = currentAuthUser();
+    const payload = {
       subject: payloadBase.subject,
       message: payloadBase.message,
       name: payloadBase.name,
@@ -5264,7 +5312,12 @@ async function sendResultsEmail(report) {
       sections: report.sections,
       reportUrl: report.reportUrl,
       summaryRecords: summaryRecordsForOpenReport(),
-    });
+    };
+    if (staff && (staff.role === "admin" || staff.role === "therapist")) {
+      gmail = (await sendReportToPracticeAndTherapist(payload, currentReportPatientUserId())).result;
+    } else {
+      gmail = await sendViaGmailBackend({ ...payload, to: practiceNotifyEmail() });
+    }
   } catch (err) {
     if (serverSynced) setCurrentReportEmailedAt(null);
     throw err;
@@ -5897,8 +5950,10 @@ async function sendCoupleCombinedEmail(report) {
     message: report.text,
   };
 
-  const gmail = await sendViaGmailBackend({
-    to: practiceNotifyEmail(),
+  const couplePatientId =
+    (state.coupleId && getCoupleSession(state.coupleId)?.patientUserId) || currentReportPatientUserId();
+  const staff = currentAuthUser();
+  const couplePayload = {
     subject: payloadBase.subject,
     message: payloadBase.message,
     name: payloadBase.name,
@@ -5907,7 +5962,11 @@ async function sendCoupleCombinedEmail(report) {
     sections: report.sections,
     reportUrl: report.reportUrl,
     summaryRecords: coupleSummaryRecords(),
-  });
+  };
+  const gmail =
+    staff && (staff.role === "admin" || staff.role === "therapist")
+      ? (await sendReportToPracticeAndTherapist(couplePayload, couplePatientId)).result
+      : await sendViaGmailBackend({ ...couplePayload, to: practiceNotifyEmail() });
   if (gmail) return gmail;
 
   if (DELIVERY_PROVIDER === "web3forms") {
@@ -6148,7 +6207,7 @@ function renderClinicianGate() {
         <p class="clinician__eyebrow">Clinician access</p>
         <h1 id="clinician-heading" class="clinician__title">Sign in to continue</h1>
         <p class="clinician__lead">
-          Enter your password. Your therapist account is already filled in. A PIN does not open the patient register.
+          Enter your email and password. A PIN does not open the patient register.
         </p>
         ${renderAuthMessages()}
         ${renderTherapistPasswordForm()}
@@ -6183,7 +6242,7 @@ function renderClinicianShare() {
         <p class="clinician__eyebrow">Clinician tools</p>
         <h1 id="clinician-heading" class="clinician__title">Therapist sign-in needed</h1>
         <p class="clinician__lead">
-          Enter your password to create a patient account. Your therapist account is already filled in.
+          Enter your email and password to create a patient account.
         </p>
         ${renderAuthMessages()}
         ${renderTherapistPasswordForm()}
@@ -6250,8 +6309,12 @@ function filteredDashboardAssessments() {
     .toLowerCase();
   const items =
     typeof Hospital !== "undefined" ? Hospital.visibleItems(getDashboardQuestionnaireItems()) : getDashboardQuestionnaireItems();
-  if (!query) return items;
-  return items.filter((item) => {
+  const therapistFilter = String(state.dashboardTherapistFilter || "").trim();
+  const scoped = therapistFilter
+    ? items.filter((item) => screeningTherapistRecord(item.patientUserId).id === therapistFilter)
+    : items;
+  if (!query) return scoped;
+  return scoped.filter((item) => {
     const s = item.summary || {};
     const status = assessmentStatus(item);
     const haystack = [
@@ -6270,6 +6333,7 @@ function filteredDashboardAssessments() {
       item.lifeContext,
       item.lifeContext,
       respondentLabel(item.respondent),
+      screeningTherapistLabel(item.patientUserId),
       status,
       status === "complete" ? "complete finished" : status === "assigned" ? "assigned not started" : "incomplete in progress",
     ]
@@ -6371,6 +6435,11 @@ function renderDashboardAssessmentRow(item) {
                   : `<span>${escapeHtml(respondentLabel(item.respondent))}</span>`
             }
           </p>
+          ${
+            screeningTherapistLabel(item.patientUserId)
+              ? `<p class="dash-row__therapist">Therapist: ${escapeHtml(screeningTherapistLabel(item.patientUserId))}</p>`
+              : ""
+          }
         </div>
       </div>
       <div class="dash-row__status-col">
@@ -6451,7 +6520,7 @@ function renderDashboardGate() {
         <p class="clinician__eyebrow">Therapist access</p>
         <h1 id="dashboard-gate-heading" class="clinician__title">Patient dashboard</h1>
         <p class="clinician__lead">
-          Enter your password to see screenings. Your therapist account is already filled in. The register is not opened with a PIN.
+          Enter your email and password to see screenings. The register is not opened with a PIN.
         </p>
         ${renderAuthMessages()}
         ${renderTherapistPasswordForm()}
@@ -6805,6 +6874,39 @@ function renderViewerReportExample({
   `;
 }
 
+function renderTherapistTokenBanner() {
+  const user = currentAuthUser();
+  if (!user || user.role !== "therapist" || typeof Auth === "undefined" || !Auth.therapistTokenBalance) return "";
+  const remaining = Auth.therapistTokenBalance(user);
+  if (remaining == null) return "";
+  const used = Math.max(0, Math.floor(Number(user.questionnaireTokensUsed) || 0));
+  return `<p class="dashboard__tokens" role="status">${remaining} questionnaire ${remaining === 1 ? "token" : "tokens"} left · ${used} used</p>`;
+}
+
+function renderDashboardTherapistFilter() {
+  const user = currentAuthUser();
+  if (!user || user.role !== "admin" || typeof Auth === "undefined" || !Auth.listUsers) return "";
+  if (state.patientCategoryTab !== "hospital") return "";
+  const therapists = Auth.listUsers().filter((entry) => entry.role === "therapist" || entry.role === "admin");
+  if (!therapists.length) return "";
+  const selected = String(state.dashboardTherapistFilter || "");
+  const options = therapists
+    .map(
+      (entry) =>
+        `<option value="${escapeHtml(entry.id)}" ${selected === entry.id ? "selected" : ""}>${escapeHtml(entry.name)}</option>`
+    )
+    .join("");
+  return `
+    <label class="dashboard__therapist-filter">
+      <span class="visually-hidden">Filter by therapist</span>
+      <select data-dashboard-therapist-filter>
+        <option value="">All therapists</option>
+        ${options}
+      </select>
+    </label>
+  `;
+}
+
 function renderDashboard() {
   if (!canAccessTherapistDashboard()) {
     return renderDashboardGate();
@@ -6883,6 +6985,7 @@ function renderDashboard() {
       ${typeof Hospital !== "undefined" ? Hospital.renderCategoryTabs() : ""}
       ${typeof Hospital !== "undefined" ? Hospital.renderAccessPanel() : ""}
       ${typeof Hospital !== "undefined" ? Hospital.renderLinkPanel() : ""}
+      ${renderTherapistTokenBanner()}
       <div class="dashboard__stats" role="list">
         <div class="dashboard__stat" role="listitem">
           <span class="dashboard__stat-value">${stats.complete}</span>
@@ -6926,15 +7029,18 @@ function renderDashboard() {
               }
             </p>
           </div>
-          <label class="dashboard__search">
-            <span class="visually-hidden">Search patients</span>
-            <input
-              type="search"
-              data-dashboard-search
-              placeholder="Search name, client code, or status…"
-              value="${escapeHtml(state.dashboardSearch || "")}"
-            />
-          </label>
+          <div class="dashboard__filters">
+            ${renderDashboardTherapistFilter()}
+            <label class="dashboard__search">
+              <span class="visually-hidden">Search patients</span>
+              <input
+                type="search"
+                data-dashboard-search
+                placeholder="Search name, code, or therapist…"
+                value="${escapeHtml(state.dashboardSearch || "")}"
+              />
+            </label>
+          </div>
         </div>
 
         ${
@@ -6984,7 +7090,7 @@ function currentAuthUser() {
 function resetAuthForm(role = "patient") {
   state.authForm = {
     name: "",
-    email: role === "therapist" ? getClinicianEmail() : "",
+    email: role === "therapist" ? state.authForm?.email || "" : "",
     password: "",
     confirmPassword: "",
     phone: "",
@@ -7022,18 +7128,18 @@ function renderTherapistPasswordForm({
   backLabel = "Back to home",
   backTab = "",
 } = {}) {
-  const email = getClinicianEmail();
+  const email = state.authForm.email || "";
   const password = state.authForm.role === "therapist" ? state.authForm.password : "";
   const tabAttr = backTab ? ` data-tab="${escapeHtml(backTab)}"` : "";
   return `
     <form class="auth__form" data-auth-form="therapist-login">
       <label class="auth__field">
-        <span>Account</span>
-        <input type="email" name="email" autocomplete="username" readonly tabindex="-1" value="${escapeHtml(email)}" />
+        <span>Email</span>
+        <input type="email" name="email" autocomplete="username" required autofocus value="${escapeHtml(email)}" />
       </label>
       <label class="auth__field">
         <span>Password</span>
-        <input type="password" name="password" autocomplete="current-password" required autofocus value="${escapeHtml(password)}" />
+        <input type="password" name="password" autocomplete="current-password" required value="${escapeHtml(password)}" />
       </label>
       <div class="auth__actions">
         <button type="submit" class="btn btn-primary" ${state.authBusy ? "disabled" : ""}>
@@ -7281,7 +7387,7 @@ function renderLogin() {
     return renderAuthShell({
       eyebrow: "Therapist account",
       title: "Sign in",
-      lead: "Your account email is already filled in. Enter your password.",
+      lead: "Sign in with your therapist or admin email and password.",
       body: renderTherapistPasswordForm(),
     });
   }
@@ -7390,7 +7496,7 @@ function renderSignInLink() {
 function renderForgotPassword() {
   const form = state.authForm;
   if (form.role === "therapist" && !isPatientInvite()) {
-    const email = getClinicianEmail();
+    const email = state.authForm.email || "";
     return renderAuthShell({
       eyebrow: "Therapist account",
       title: "Forgot password",
@@ -7398,8 +7504,8 @@ function renderForgotPassword() {
       body: `
         <form class="auth__form" data-auth-form="forgot">
           <label class="auth__field">
-            <span>Account</span>
-            <input type="email" name="email" autocomplete="username" readonly tabindex="-1" value="${escapeHtml(email)}" />
+            <span>Email</span>
+            <input type="email" name="email" autocomplete="username" required value="${escapeHtml(email)}" />
           </label>
           <div class="auth__actions">
             <button type="submit" class="btn btn-primary" ${state.authBusy ? "disabled" : ""}>
@@ -7409,7 +7515,7 @@ function renderForgotPassword() {
           </div>
         </form>
       `,
-      footer: `<p class="auth__hint">The reset email is sent to ${escapeHtml(email)}.</p>`,
+      footer: `<p class="auth__hint">The reset email is sent to the address you enter.</p>`,
     });
   }
   return renderAuthShell({
@@ -8011,7 +8117,7 @@ function renderSettings() {
     tab === "users"
       ? "Patient and staff accounts already on this practice."
       : tab === "therapists"
-        ? "Add a therapist, or deactivate, remove and reset their password."
+        ? "Add a therapist, set questionnaire tokens, or deactivate, remove and reset their password."
         : tab === "activity"
           ? "A record of who opened reports, sent links, and added patients."
       : tab === "settings"
@@ -19300,6 +19406,12 @@ function bindEvents() {
       return;
     }
 
+    if (e.target.matches("[data-dashboard-therapist-filter]")) {
+      state.dashboardTherapistFilter = e.target.value;
+      render();
+      return;
+    }
+
     if (e.target.name === "pref-report-length") {
       writeTherapistPrefs({ reportLength: e.target.value });
       state.prefsNotice = "Default report length saved.";
@@ -19632,6 +19744,13 @@ function bindEvents() {
       return;
     }
 
+    const therapistTokensForm = e.target.closest("[data-therapist-tokens-form]");
+    if (therapistTokensForm && typeof Hospital !== "undefined") {
+      e.preventDefault();
+      await Hospital.submitTherapistTokensForm(therapistTokensForm);
+      return;
+    }
+
     const paperForm = e.target.closest("[data-paper-form]");
     if (paperForm && typeof Hospital !== "undefined") {
       e.preventDefault();
@@ -19643,14 +19762,17 @@ function bindEvents() {
     if (therapistLoginForm) {
       e.preventDefault();
       const formData = new FormData(therapistLoginForm);
+      const email = String(formData.get("email") || "").trim();
+      const password = String(formData.get("password") || "");
       resetAuthForm("therapist");
-      state.authForm.password = String(formData.get("password") || "");
+      state.authForm.email = email;
+      state.authForm.password = password;
       state.authBusy = true;
       state.authError = null;
       state.authNotice = null;
       render();
       const result = await Auth.loginUser({
-        email: getClinicianEmail(),
+        email,
         password: state.authForm.password,
       });
       state.authBusy = false;
@@ -19698,10 +19820,7 @@ function bindEvents() {
     if (forgotForm) {
       e.preventDefault();
       const formData = new FormData(forgotForm);
-      state.authForm.email =
-        state.authForm.role === "therapist"
-          ? getClinicianEmail()
-          : String(formData.get("email") || "");
+      state.authForm.email = String(formData.get("email") || "");
       state.authBusy = true;
       state.authError = null;
       state.authNotice = null;
