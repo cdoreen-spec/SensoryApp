@@ -285,7 +285,7 @@ function reportCopy(options) {
       )}</p>
       ${
         options.summaryAttached
-          ? `<p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">A one-page summary is attached, with the sensory cards, Best Saturday, and the separate yes and no answers.</p>`
+          ? `<p style="margin:0 0 18px;font-family:${FONTS.sans};font-size:16px;line-height:1.65;color:${COLORS.ink};">A one-page PDF summary is attached, with the sensory cards, Best Saturday, and the separate yes and no answers. Download the PDF to view or print it.</p>`
           : ""
       }
       ${reportLinkBlock(options.reportUrl)}

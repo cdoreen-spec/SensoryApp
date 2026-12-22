@@ -4,6 +4,8 @@ const {
   buildSummaryPages,
   renderTherapistSummaryHtml,
   renderCoupleScoreSummaryHtml,
+  therapistSummaryAttachment,
+  coupleScoreSummaryAttachment,
 } = require("../server/therapist-summary");
 
 function adultAnswers() {
@@ -122,4 +124,49 @@ test("a finished couple gets one page of both partners' sensory scores", () => {
   assert.match(html, /Sensitive|Neutral|Seeking/);
   assert.doesNotMatch(html, /A closer look/);
   assert.doesNotMatch(html, /Best Saturday/);
+});
+
+test("the emailed adult summary is a printable PDF", async () => {
+  const file = await therapistSummaryAttachment([
+    {
+      id: "sample",
+      respondent: "adult",
+      language: "en",
+      lifeContext: "home",
+      completedAt: "2026-11-16T12:00:00.000Z",
+      idealSaturday: "Coffee on the stoep, then a quiet walk.",
+      answers: adultAnswers(),
+      demographics: { name: "Jordan M." },
+      summary: { patientName: "Jordan M." },
+    },
+  ]);
+  assert.equal(file.filename, "Jordan-M-therapist-summary.pdf");
+  assert.equal(file.contentType, "application/pdf");
+  assert.equal(file.content.subarray(0, 4).toString(), "%PDF");
+  assert.ok(file.content.length > 1000);
+});
+
+test("the emailed couple summary is a printable PDF", async () => {
+  const file = await coupleScoreSummaryAttachment([
+    {
+      respondent: "couple",
+      couplePartner: "b",
+      language: "en",
+      answers: adultAnswers(),
+      demographics: { name: "Jordan Ndlovu" },
+      summary: { patientName: "Jordan Ndlovu" },
+    },
+    {
+      respondent: "couple",
+      couplePartner: "a",
+      language: "en",
+      answers: adultAnswers(),
+      demographics: { name: "Taylor Ndlovu" },
+      summary: { patientName: "Taylor Ndlovu" },
+    },
+  ]);
+  assert.equal(file.filename, "Taylor-Ndlovu-and-Jordan-Ndlovu-sensory-scores.pdf");
+  assert.equal(file.contentType, "application/pdf");
+  assert.equal(file.content.subarray(0, 4).toString(), "%PDF");
+  assert.ok(file.content.length > 1000);
 });

@@ -962,16 +962,16 @@ async function sendGmail({
   let coupleScoreFile = null;
   if ((kind || "") === "report") {
     try {
-      coupleScoreFile = coupleScoreSummaryAttachment(summaryRecords);
-      summaryFile = coupleScoreFile || therapistSummaryAttachment(summaryRecords);
+      coupleScoreFile = await coupleScoreSummaryAttachment(summaryRecords);
+      summaryFile = coupleScoreFile || (await therapistSummaryAttachment(summaryRecords));
     } catch (err) {
       console.error(`Therapist summary attachment failed: ${err.message}`);
     }
   }
   const summaryNote = coupleScoreFile
-    ? "A one-page summary of each partner’s sensory scores is attached."
+    ? "A one-page PDF of each partner’s sensory scores is attached. Download it to view or print."
     : summaryFile
-      ? "A one-page therapist summary is attached."
+      ? "A one-page therapist summary PDF is attached. Download it to view or print."
       : "";
   const template = {
     kind: kind || "",
@@ -1207,7 +1207,7 @@ async function emailCombinedCoupleReports(state, origin) {
       .filter(Boolean);
     const therapist = therapistCredit(state, { patientUserId: session.patientUserId });
     const intro =
-      "Both partners have finished. A one-page summary of each partner’s sensory scores is attached. Each link opens that partner’s saved report.";
+      "Both partners have finished. A one-page PDF of each partner’s sensory scores is attached. Download it to view or print. Each link opens that partner’s saved report.";
     const noticeRows = [
       ["Partner 1", nameA],
       ["Partner 2", nameB],

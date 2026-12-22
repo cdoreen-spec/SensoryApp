@@ -5846,8 +5846,8 @@ function buildCoupleCombinedResultsReport(session = null) {
     .filter(Boolean);
   const reportUrl = partnerReports[0]?.url || "";
   const intro = partnerReports.length
-    ? "Both partners have finished. A one-page summary of each partner’s sensory scores is attached. The link opens this report so you can read it, save it, or send the file."
-    : "Both partners have finished. A one-page summary of each partner’s sensory scores is attached.";
+    ? "Both partners have finished. A one-page PDF of each partner’s sensory scores is attached. Download the PDF to view or print it. The link opens this report so you can read it, save it, or send the file."
+    : "Both partners have finished. A one-page PDF of each partner’s sensory scores is attached. Download the PDF to view or print it.";
   const noticeRows = [
     ["Partner 1", nameA],
     ["Partner 2", nameB],
