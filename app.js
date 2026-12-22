@@ -6941,6 +6941,19 @@ function renderTherapistTokenBanner() {
   const remaining = Auth.therapistTokenBalance(user);
   if (remaining == null) return "";
   const used = Math.max(0, Math.floor(Number(user.questionnaireTokensUsed) || 0));
+  if (remaining < 1) {
+    const requested = Boolean(user.tokenRequestedAt);
+    return `
+      <div class="dashboard__tokens dashboard__tokens--empty" role="status">
+        <p>No questionnaire tokens left. Request more to allocate another questionnaire.</p>
+        ${
+          requested
+            ? `<p class="dashboard__tokens-note">Your request for more tokens has been sent to the admin.</p>`
+            : `<button type="button" class="btn btn-secondary btn--compact" data-action="request-tokens">Request more tokens</button>`
+        }
+      </div>
+    `;
+  }
   return `<p class="dashboard__tokens" role="status">${remaining} questionnaire ${remaining === 1 ? "token" : "tokens"} left · ${used} used</p>`;
 }
 

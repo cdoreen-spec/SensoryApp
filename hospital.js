@@ -26,6 +26,7 @@ const Hospital = (() => {
     "therapist.removed": "Therapist removed",
     "therapist.reset": "Therapist password reset",
     "therapist.tokens": "Therapist tokens updated",
+    "therapist.tokens.requested": "Therapist requested tokens",
   };
 
   function actor() {
@@ -365,17 +366,29 @@ const Hospital = (() => {
       staff?.role === "therapist" && typeof Auth !== "undefined" && Auth.therapistTokenBalance
         ? Auth.therapistTokenBalance(staff)
         : null;
+    const requested = Boolean(staff?.tokenRequestedAt);
     const tokenNote =
       remaining == null
         ? ""
         : remaining === 0
-          ? `<p class="error-banner" role="alert">No questionnaire tokens left. Ask the admin to add more before allocating another questionnaire.</p>`
+          ? `<div class="token-empty" role="alert">
+              <p class="error-banner">No questionnaire tokens left. Request more from the admin before allocating another questionnaire.</p>
+              ${
+                requested
+                  ? `<p class="prefs-hint">Your request for more tokens has been sent to the admin.</p>`
+                  : `<button type="button" class="btn btn-secondary" data-action="request-tokens">Request more tokens</button>`
+              }
+            </div>`
           : `<p class="prefs-hint">${remaining} questionnaire ${remaining === 1 ? "token" : "tokens"} left. Adding this patient uses 1 token.</p>`;
     return `
       <section class="dashboard__panel patient-create" aria-labelledby="create-patient-heading">
         <h2 id="create-patient-heading" class="dashboard__panel-title">Add a patient</h2>
         <p class="prefs-lead">
-          Private patients are added by name. Each hospital patient is given a new client code, such as MHF-0142, instead of a name. A link expires after ${linkDays()} days, and it also expires once the questionnaire is finished.
+          ${
+            admin
+              ? `Private patients are added by name. Each hospital patient is given a new client code, such as MHF-0142, instead of a name. A link expires after ${linkDays()} days, and it also expires once the questionnaire is finished.`
+              : `Choose the questionnaire this patient should complete. A new client code is created for them. A link expires after ${linkDays()} days, and it also expires once the questionnaire is finished.`
+          }
         </p>
         ${tokenNote}
         ${state.patientFormError ? `<p class="error-banner" role="alert">${escapeHtml(state.patientFormError)}</p>` : ""}
@@ -429,7 +442,7 @@ const Hospital = (() => {
                 <p class="prefs-hint">Name and phone are not collected for a hospital patient.</p>`
           }
           <div class="clinician__actions">
-            <button type="submit" class="btn btn-primary" ${state.patientFormBusy || remaining === 0 ? "disabled" : ""}>
+            <button type="submit" class="btn btn-primary" ${state.patientFormBusy || (remaining != null && remaining < 1) ? "disabled" : ""}>
               ${state.patientFormBusy ? "Adding…" : "Add patient"}
             </button>
             <button type="button" class="btn btn-secondary" data-action="dashboard-tab" data-tab="register">Cancel</button>
@@ -859,38 +872,50 @@ const Hospital = (() => {
     const rows = therapists
       .map((user) => {
         const status = user.status === "disabled" ? "Deactivated" : user.status === "pending" ? "Pending" : "Active";
-        const remaining = Auth.therapistTokenBalance ? Auth.therapistTokenBalance(user) : null;
+        const remaining = Auth.therapistTokenBalance ? Auth.therapistTokenBalance(user) : 0;
         const used = Math.max(0, Math.floor(Number(user.questionnaireTokensUsed) || 0));
-        const tokenLabel = remaining == null ? "Unlimited" : `${remaining} left · ${used} used`;
+        const tokenLabel = `${remaining} left · ${used} used`;
+        const requested = Boolean(user.tokenRequestedAt);
         return `
-          <tr>
-            <td><strong>${escapeHtml(user.name)}</strong><div class="settings-user__email">${escapeHtml(user.email)}</div></td>
-            <td>${escapeHtml(status)}</td>
-            <td>${escapeHtml(tokenLabel)}</td>
-            <td>${escapeHtml(Auth.formatAuthDate(user.lastLoginAt))}</td>
-            <td>
-              <div class="settings-row-actions">
-                <form class="therapist-token-form" data-therapist-tokens-form data-user-id="${escapeHtml(user.id)}" data-op="${remaining == null ? "setTokens" : "addTokens"}">
-                  <label class="visually-hidden" for="tokens-${escapeHtml(user.id)}">${remaining == null ? "Tokens to set" : "Tokens to add"}</label>
-                  <input id="tokens-${escapeHtml(user.id)}" type="number" name="tokens" min="${remaining == null ? "0" : "1"}" step="1" inputmode="numeric" placeholder="${remaining == null ? "Set" : "Add"}" />
-                  <button type="submit" class="btn btn-secondary btn--compact">${remaining == null ? "Set tokens" : "Add tokens"}</button>
-                </form>
-                <button type="button" class="btn btn-secondary btn--compact" data-action="reset-therapist" data-user-id="${escapeHtml(user.id)}">Reset password</button>
-                ${
-                  user.status === "disabled"
-                    ? `<button type="button" class="btn btn-secondary btn--compact" data-action="activate-therapist" data-user-id="${escapeHtml(user.id)}">Activate</button>`
-                    : `<button type="button" class="btn btn-secondary btn--compact" data-action="deactivate-therapist" data-user-id="${escapeHtml(user.id)}">Deactivate</button>`
-                }
-                <button type="button" class="btn btn-secondary btn--compact" data-action="remove-therapist" data-user-id="${escapeHtml(user.id)}">Remove</button>
+          <article class="therapist-card">
+            <div class="therapist-card__head">
+              <div>
+                <strong>${escapeHtml(user.name)}</strong>
+                <div class="settings-user__email">${escapeHtml(user.email)}</div>
               </div>
-            </td>
-          </tr>`;
+              <span class="therapist-card__status">${escapeHtml(status)}</span>
+            </div>
+            <p class="therapist-card__meta">${escapeHtml(tokenLabel)} · Last sign-in ${escapeHtml(Auth.formatAuthDate(user.lastLoginAt))}</p>
+            ${requested ? `<p class="settings-token-request">Requested more tokens</p>` : ""}
+            <form class="therapist-token-form" data-therapist-tokens-form data-user-id="${escapeHtml(user.id)}" data-op="addTokens">
+              <label class="visually-hidden" for="tokens-${escapeHtml(user.id)}">Tokens to add</label>
+              <input id="tokens-${escapeHtml(user.id)}" type="number" name="tokens" min="1" step="1" inputmode="numeric" placeholder="Add" />
+              <button type="submit" class="btn btn-secondary btn--compact">Add tokens</button>
+            </form>
+            <div class="settings-row-actions">
+              <button type="button" class="btn btn-secondary btn--compact" data-action="reset-therapist" data-user-id="${escapeHtml(user.id)}">Reset password</button>
+              ${
+                user.status === "disabled"
+                  ? `<button type="button" class="btn btn-secondary btn--compact" data-action="activate-therapist" data-user-id="${escapeHtml(user.id)}">Activate</button>`
+                  : `<button type="button" class="btn btn-secondary btn--compact" data-action="deactivate-therapist" data-user-id="${escapeHtml(user.id)}">Deactivate</button>`
+              }
+              <button type="button" class="btn btn-secondary btn--compact" data-action="remove-therapist" data-user-id="${escapeHtml(user.id)}">Remove</button>
+            </div>
+          </article>`;
       })
       .join("");
     return `
       <section class="settings-app" aria-labelledby="therapist-admin-heading">
         <h2 id="therapist-admin-heading" class="settings__title">Therapists</h2>
-        <p class="prefs-lead">Only you can add, deactivate, remove or reset a therapist. Each person has their own password. Give each therapist a number of questionnaire tokens. One allocated questionnaire uses one token.</p>
+        <p class="prefs-lead">Only you can add, deactivate, remove or reset a therapist. Each person has their own password. Give each therapist a number of questionnaire tokens. One allocated questionnaire uses one token. A therapist with no tokens cannot allocate a questionnaire until you add some.</p>
+        ${
+          therapists.some((user) => user.tokenRequestedAt)
+            ? `<p class="auth__notice" role="status">${therapists
+                .filter((user) => user.tokenRequestedAt)
+                .map((user) => escapeHtml(user.name))
+                .join(", ")} requested more questionnaire tokens.</p>`
+            : ""
+        }
         ${state.therapistNotice ? `<p class="auth__notice" role="status">${escapeHtml(state.therapistNotice)}</p>` : ""}
         ${state.therapistError ? `<p class="error-banner" role="alert">${escapeHtml(state.therapistError)}</p>` : ""}
         <form class="patient-create__form" data-therapist-form>
@@ -898,17 +923,14 @@ const Hospital = (() => {
             <label class="auth__field"><span>Name</span><input type="text" name="name" required /></label>
             <label class="auth__field"><span>Email</span><input type="email" name="email" required autocomplete="off" /></label>
             <label class="auth__field"><span>Password</span><input type="text" name="password" minlength="8" autocomplete="new-password" placeholder="Leave blank to create one" /></label>
-            <label class="auth__field"><span>Questionnaire tokens</span><input type="number" name="questionnaireTokens" min="0" step="1" inputmode="numeric" placeholder="Leave blank for unlimited" /></label>
+            <label class="auth__field"><span>Questionnaire tokens</span><input type="number" name="questionnaireTokens" min="0" step="1" inputmode="numeric" value="0" /></label>
           </div>
           <div class="clinician__actions">
             <button type="submit" class="btn btn-primary">Add therapist</button>
           </div>
         </form>
-        <div class="settings-table-wrap">
-          <table class="settings-table">
-            <thead><tr><th>Therapist</th><th>Status</th><th>Tokens</th><th>Last sign-in</th><th>Actions</th></tr></thead>
-            <tbody>${rows || `<tr><td colspan="5" class="settings-empty">No therapists yet.</td></tr>`}</tbody>
-          </table>
+        <div class="therapist-card-list">
+          ${rows || `<p class="settings-empty">No therapists yet.</p>`}
         </div>
       </section>
     `;
@@ -1059,6 +1081,7 @@ const Hospital = (() => {
       "deactivate-therapist",
       "activate-therapist",
       "remove-therapist",
+      "request-tokens",
       "end-kiosk",
       "start-snapshot",
       "copy-snapshot-link",
@@ -1122,6 +1145,10 @@ const Hospital = (() => {
       render();
       return;
     }
+    if (action === "request-tokens") {
+      await submitTokenRequest();
+      return;
+    }
     if (action === "print-qr") {
       const url = state.linkPanel?.inviteUrl || "";
       const patient = Auth.listUsers().find((user) => user.id === state.linkPanel?.patientId);
@@ -1182,6 +1209,19 @@ const Hospital = (() => {
       }
       render();
     }
+  }
+
+  async function submitTokenRequest() {
+    if (typeof Auth === "undefined" || !Auth.requestQuestionnaireTokens) return;
+    const result = await Auth.requestQuestionnaireTokens();
+    if (!result.ok) {
+      state.dashboardNotice = result.error;
+      state.patientFormError = result.error;
+    } else {
+      state.dashboardNotice = "Your request for more tokens has been sent to the admin.";
+      state.patientFormError = null;
+    }
+    render();
   }
 
   async function submitLinkForm(form) {
@@ -1281,8 +1321,8 @@ const Hospital = (() => {
     if (!result.ok) {
       state.therapistError = result.error;
     } else {
-      const remaining = Auth.therapistTokenBalance ? Auth.therapistTokenBalance(result.user) : null;
-      const tokenBit = remaining == null ? " Tokens: unlimited." : ` Tokens: ${remaining}.`;
+      const remaining = Auth.therapistTokenBalance ? Auth.therapistTokenBalance(result.user) : 0;
+      const tokenBit = ` Tokens: ${remaining}.`;
       state.therapistNotice = `Therapist added. Password: ${result.password}.${tokenBit} Copy the password now and give it to them. It will not be shown again.`;
       form.reset();
     }
@@ -1291,7 +1331,7 @@ const Hospital = (() => {
 
   async function submitTherapistTokensForm(form) {
     const userId = form.getAttribute("data-user-id");
-    const op = form.getAttribute("data-op") === "setTokens" ? "setTokens" : "addTokens";
+    const op = "addTokens";
     const tokens = String(new FormData(form).get("tokens") || "").trim();
     state.therapistError = null;
     state.therapistNotice = null;
@@ -1299,11 +1339,8 @@ const Hospital = (() => {
     if (!result.ok) {
       state.therapistError = result.error;
     } else {
-      const remaining = Auth.therapistTokenBalance ? Auth.therapistTokenBalance(result.user) : null;
-      state.therapistNotice =
-        remaining == null
-          ? "Questionnaire tokens updated."
-          : `${result.user?.name || "Therapist"} now has ${remaining} questionnaire ${remaining === 1 ? "token" : "tokens"} left.`;
+      const remaining = Auth.therapistTokenBalance ? Auth.therapistTokenBalance(result.user) : 0;
+      state.therapistNotice = `${result.user?.name || "Therapist"} now has ${remaining} questionnaire ${remaining === 1 ? "token" : "tokens"} left.`;
       form.reset();
     }
     render();
@@ -1356,6 +1393,7 @@ const Hospital = (() => {
     submitAccessForm,
     submitTherapistForm,
     submitTherapistTokensForm,
+    submitTokenRequest,
     submitPaper,
     isKiosk,
     syncChrome,

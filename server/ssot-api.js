@@ -146,6 +146,7 @@ function publicUser(user) {
     linkConsumedAt: user.linkConsumedAt || null,
     questionnaireTokens: therapistTokenBalance(user),
     questionnaireTokensUsed: user.role === ROLES.therapist ? therapistTokensUsed(user) : null,
+    tokenRequestedAt: user.role === ROLES.therapist ? user.tokenRequestedAt || null : null,
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt || null,
     updatedAt: user.updatedAt || null,
@@ -360,6 +361,16 @@ function migratePractice(state) {
       if (!user.status) user.status = STATUS.active;
       user.updatedAt = new Date().toISOString();
       changed = true;
+    }
+    if (user.role === ROLES.therapist) {
+      if (user.questionnaireTokens == null || user.questionnaireTokens === "") {
+        user.questionnaireTokens = 0;
+        changed = true;
+      }
+      if (user.questionnaireTokensUsed == null || user.questionnaireTokensUsed === "") {
+        user.questionnaireTokensUsed = 0;
+        changed = true;
+      }
     }
     if (user.role !== ROLES.patient) continue;
     if (user.category !== "private" && user.category !== "hospital") {
@@ -651,6 +662,7 @@ function mergeUserFields(current, incoming, id) {
   } else if (current.role === ROLES.therapist || incoming.role === ROLES.therapist) {
     merged.questionnaireTokens = current.questionnaireTokens;
     merged.questionnaireTokensUsed = current.questionnaireTokensUsed;
+    merged.tokenRequestedAt = current.tokenRequestedAt || null;
   }
   enforceSingleAdmin(merged);
   return merged;
@@ -858,9 +870,8 @@ function completionNoticeRecipients(state, item) {
 
 function therapistTokenBalance(user) {
   if (!user || user.role !== ROLES.therapist) return null;
-  if (user.questionnaireTokens == null || user.questionnaireTokens === "") return null;
   const value = Number(user.questionnaireTokens);
-  if (!Number.isFinite(value)) return null;
+  if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.floor(value));
 }
 
@@ -878,8 +889,8 @@ function parseTokenCount(value) {
 }
 
 function consumeTherapistToken(user) {
+  if (!user || user.role !== ROLES.therapist) return true;
   const remaining = therapistTokenBalance(user);
-  if (remaining == null) return true;
   if (remaining < 1) return false;
   user.questionnaireTokens = remaining - 1;
   user.questionnaireTokensUsed = therapistTokensUsed(user) + 1;
@@ -2268,9 +2279,10 @@ async function handleCreateTherapist(state, body) {
     return json(400, { ok: false, error: "Password must be at least 8 characters." });
   }
   if (!password) password = createTemporaryPassword();
-  const tokens = parseTokenCount(body.questionnaireTokens);
+  const parsedTokens = parseTokenCount(body.questionnaireTokens);
+  const tokens = parsedTokens == null ? 0 : parsedTokens;
   if (Number.isNaN(tokens)) {
-    return json(400, { ok: false, error: "Enter a whole number of questionnaire tokens, or leave it blank for unlimited." });
+    return json(400, { ok: false, error: "Enter a whole number of questionnaire tokens." });
   }
   const salt = createSalt();
   const user = {
@@ -2286,6 +2298,7 @@ async function handleCreateTherapist(state, body) {
     passwordCustomized: true,
     questionnaireTokens: tokens,
     questionnaireTokensUsed: 0,
+    tokenRequestedAt: null,
     createdAt: new Date().toISOString(),
     lastLoginAt: null,
     updatedAt: new Date().toISOString(),
@@ -2296,10 +2309,7 @@ async function handleCreateTherapist(state, body) {
     actorName: actor.name,
     actorRole: actor.role,
     action: "therapist.created",
-    detail:
-      tokens == null
-        ? `Therapist account created for ${name}`
-        : `Therapist account created for ${name} with ${tokens} questionnaire tokens`,
+    detail: `Therapist account created for ${name} with ${tokens} questionnaire tokens`,
   });
   await saveState(state);
   return json(200, {
@@ -2383,8 +2393,9 @@ async function handleManageTherapist(state, body) {
       return json(400, { ok: false, error: "Add at least 1 questionnaire token." });
     }
     const current = therapistTokenBalance(target);
-    target.questionnaireTokens = op === "setTokens" ? amount : (current == null ? amount : current + amount);
+    target.questionnaireTokens = op === "setTokens" ? amount : current + amount;
     if (target.questionnaireTokensUsed == null) target.questionnaireTokensUsed = 0;
+    target.tokenRequestedAt = null;
     target.updatedAt = new Date().toISOString();
     appendActivity(state, {
       actorUserId: actor.id,
@@ -2404,6 +2415,57 @@ async function handleManageTherapist(state, body) {
     ok: true,
     password: password || undefined,
     user: target.role ? publicUser(state.users.find((entry) => entry.id === target.id) || target) : null,
+    ...staffSnapshot(state, actor),
+  });
+}
+
+async function handleRequestQuestionnaireTokens(state, body) {
+  const staff = requireStaff(state, body.sessionToken);
+  if (staff.error) return staff.error;
+  const actor = staff.actor;
+  if (actor.role !== ROLES.therapist) {
+    return json(403, { ok: false, error: "Only a therapist can request questionnaire tokens." });
+  }
+  if (actor.status !== STATUS.active) {
+    return json(403, { ok: false, error: "This account cannot request questionnaire tokens." });
+  }
+  const remaining = therapistTokenBalance(actor);
+  if (remaining > 0) {
+    return json(400, { ok: false, error: "You still have questionnaire tokens left." });
+  }
+  if (actor.tokenRequestedAt) {
+    return json(200, {
+      ok: true,
+      alreadyRequested: true,
+      user: publicUser(actor),
+      ...staffSnapshot(state, actor),
+    });
+  }
+  actor.tokenRequestedAt = new Date().toISOString();
+  actor.updatedAt = actor.tokenRequestedAt;
+  appendActivity(state, {
+    actorUserId: actor.id,
+    actorName: actor.name,
+    actorRole: actor.role,
+    action: "therapist.tokens.requested",
+    detail: `${actor.name} requested more questionnaire tokens`,
+  });
+  await saveState(state);
+  if (gmailConfigured()) {
+    try {
+      await sendGmail({
+        to: practiceNotifyEmail(),
+        subject: "Questionnaire tokens requested",
+        message: `${actor.name} (${actor.email}) has no questionnaire tokens left and asked for more. Open the Therapists tab on the admin dashboard to add tokens.`,
+        name: "Cayley",
+      });
+    } catch (err) {
+      console.warn("Could not email the token request:", err?.message || err);
+    }
+  }
+  return json(200, {
+    ok: true,
+    user: publicUser(actor),
     ...staffSnapshot(state, actor),
   });
 }
@@ -2831,6 +2893,7 @@ async function handleRequestUnlocked(body, { origin, allowSignInPreview, clientI
     if (action === "login") return finish(await handleLogin(state, body, origin));
     if (action === "createTherapist") return finish(await handleCreateTherapist(state, body));
     if (action === "manageTherapist") return finish(await handleManageTherapist(state, body));
+    if (action === "requestQuestionnaireTokens") return finish(await handleRequestQuestionnaireTokens(state, body));
     if (action === "setPatientAccess") return finish(await handleSetPatientAccess(state, body));
     if (action === "prepareQuestionnaireLink") return finish(await handlePrepareLink(state, body, origin));
     if (action === "sendQuestionnaireLink") return finish(await handleSendQuestionnaireLink(state, body, origin));

@@ -99,8 +99,11 @@ test("only the admin can create a therapist, with a hashed password", async () =
   });
   assert.equal(signup.status, 400);
 
+  assert.equal(created.body.user.questionnaireTokens, 0);
+
   const therapist = await login("thandi@example.com", "therapist-secret");
   assert.equal(therapist.user.role, "therapist");
+  assert.equal(therapist.user.questionnaireTokens, 0);
   const denied = await handleRequest({
     action: "createTherapist",
     sessionToken: therapist.token,
@@ -119,6 +122,14 @@ test("only the admin can create a therapist, with a hashed password", async () =
 test("therapists see only granted hospital patients and ones they created", async () => {
   const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
   const therapist = await login("thandi@example.com", "therapist-secret");
+  const topped = await handleRequest({
+    action: "manageTherapist",
+    sessionToken: admin.token,
+    userId: therapist.user.id,
+    op: "addTokens",
+    tokens: 20,
+  });
+  assert.equal(topped.status, 200, topped.body.error);
 
   const pushed = await handleRequest({
     action: "push",
@@ -428,6 +439,77 @@ test("links expire after completion and therapists can be reset", async () => {
     password: "new-therapist-pass",
   });
   assert.equal(blocked.status, 403);
+});
+
+test("a therapist with no tokens cannot allocate a questionnaire and can request more", async () => {
+  const admin = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  const created = await handleRequest({
+    action: "createTherapist",
+    sessionToken: admin.token,
+    name: "Waiting Therapist",
+    email: "waiting@example.com",
+    password: "waiting-secret",
+  });
+  assert.equal(created.status, 200, created.body.error);
+  assert.equal(created.body.user.questionnaireTokens, 0);
+
+  const therapist = await login("waiting@example.com", "waiting-secret");
+  const blocked = await handleRequest({
+    action: "push",
+    sessionToken: therapist.token,
+    users: [
+      {
+        id: "waiting-patient-1",
+        role: "patient",
+        category: "hospital",
+        questionnaireType: "adult",
+        lifeContext: "home",
+      },
+    ],
+  });
+  assert.equal(blocked.status, 200, blocked.body.error);
+  assert.equal(blocked.body.users.some((user) => user.id === "waiting-patient-1"), false);
+
+  const requested = await handleRequest({
+    action: "requestQuestionnaireTokens",
+    sessionToken: therapist.token,
+  });
+  assert.equal(requested.status, 200, requested.body.error);
+  assert.ok(requested.body.user.tokenRequestedAt);
+
+  const adminView = await login("soulfulsensoryot@gmail.com", "cayley-admin-pass");
+  const waiting = adminView.users.find((user) => user.email === "waiting@example.com");
+  assert.ok(waiting.tokenRequestedAt);
+
+  const topped = await handleRequest({
+    action: "manageTherapist",
+    sessionToken: admin.token,
+    userId: therapist.user.id,
+    op: "addTokens",
+    tokens: 5,
+  });
+  assert.equal(topped.status, 200, topped.body.error);
+  assert.equal(topped.body.user.questionnaireTokens, 5);
+  assert.equal(topped.body.user.tokenRequestedAt, null);
+
+  const allowed = await handleRequest({
+    action: "push",
+    sessionToken: therapist.token,
+    users: [
+      {
+        id: "waiting-patient-1",
+        role: "patient",
+        category: "hospital",
+        questionnaireType: "adult",
+        lifeContext: "home",
+      },
+    ],
+  });
+  assert.equal(allowed.status, 200, allowed.body.error);
+  assert.equal(allowed.body.users.some((user) => user.id === "waiting-patient-1"), true);
+  const after = allowed.body.users.find((user) => user.email === "waiting@example.com");
+  assert.equal(after.questionnaireTokens, 4);
+  assert.equal(after.questionnaireTokensUsed, 1);
 });
 
 test("a therapist uses one token per allocated questionnaire", async () => {
