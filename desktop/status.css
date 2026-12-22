@@ -1,0 +1,21 @@
+.desktop-status {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  padding: 0.45rem 1rem;
+  font: 600 0.85rem/1.35 "Source Sans 3", system-ui, sans-serif;
+  text-align: center;
+  color: #244b38;
+  background: #e4ece2;
+  border-bottom: 1px solid rgba(61, 90, 71, 0.12);
+}
+
+.desktop-status--ok {
+  color: #244b38;
+  background: #dce8d8;
+}
+
+.desktop-status--blocked {
+  color: #6a2f2a;
+  background: #f0ddd9;
+}

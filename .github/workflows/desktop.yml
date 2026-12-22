@@ -1,0 +1,30 @@
+name: Desktop app
+
+on:
+  push:
+    branches:
+      - desktop-version
+      - master
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install
+      - name: Build Windows zip
+        working-directory: desktop
+        run: npm run pack:win
+      - name: Upload Windows desktop app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Soulful-Sensory-OT-Windows
+          path: desktop/dist/Soulful-Sensory-OT-Windows.zip
+          if-no-files-found: error

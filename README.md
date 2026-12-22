@@ -26,6 +26,38 @@ Copy `.env.example` to `.env` and add the Gmail App Password. Gmail sends the qu
 
 You can also open `index.html` or serve the folder with `python3 -m http.server 8080` to look at the screens, but patient emails need `npm start` or a Netlify host with `GMAIL_APP_PASSWORD` set.
 
+## Desktop app for therapists
+
+Hospital networks such as Netcare can block the website in the browser. The desktop app opens Soulful Sensory OT in its own window on each therapist’s computer and still uses the same shared patient records.
+
+The live practice address is `https://sensoryapp.streblainnovations.com`. If that address is blocked, the desktop window still opens, but sign-in and the patient dashboard need the practice server. Ask hospital IT to allow that address, or use a phone hotspot.
+
+### Use it on a Windows computer
+
+1. Unzip `Soulful-Sensory-OT-Windows.zip`.
+2. Open the folder and double-click **Soulful Sensory OT**.
+3. Sign in with the same therapist email and password as the website.
+
+Give the same zip to the other therapist. Both copies share one patient register.
+
+To build the Windows zip from this folder:
+
+```bash
+cd desktop
+npm install
+npm run pack:win
+```
+
+The zip is written to `desktop/dist/`.
+
+### Try it on this computer
+
+```bash
+npm run desktop
+```
+
+That starts the desktop host at `http://127.0.0.1:8788`.
+
 ## Scoring logic
 
 Each yes/no question is tagged as:
