@@ -655,26 +655,24 @@ function drawTrailOverviewPage(writer, doc, record, copy) {
   const footerH = 36;
   const available = writer.bottom - y - footerH - 8;
   const cardH = Math.max(148, Math.floor((available - 12) / 3));
-  const photoW = 168;
-
   cards.forEach((card) => {
     doc.roundedRect(left, y, width, cardH, 8).fillColor("#fffdf8").fill();
     doc.roundedRect(left, y, width, cardH, 8).strokeColor("#d7e0d4").lineWidth(0.8).stroke();
     const photoH = cardH - 16;
-    const fittedPhotoW = card.fitPhoto ? Math.round(photoH * (684 / 706)) : photoW;
-    const photoX = left + width - fittedPhotoW - 8;
+    const photoW = Math.round(photoH * (684 / 706));
+    const photoX = left + width - photoW - 8;
     const photoY = y + 8;
-    if (card.fitPhoto) drawFitImage(doc, card.img, photoX, photoY, fittedPhotoW, photoH, 7);
+    if (card.fitPhoto) drawFitImage(doc, card.img, photoX, photoY, photoW, photoH, 7);
     else drawCoverImage(doc, card.img, photoX, photoY, photoW, photoH, 7);
     if (card.quote) {
-      const badgeR = card.fitPhoto ? 16 : 22;
-      const cx = photoX + fittedPhotoW - badgeR - 6;
+      const badgeR = 16;
+      const cx = photoX + photoW - badgeR - 6;
       const cy = photoY + badgeR + 6;
       doc.circle(cx, cy, badgeR).fillColor("#3f6a52").fill();
-      doc.fillColor("#f7f4ea").font("Times-Italic").fontSize(card.fitPhoto ? 6 : 7);
+      doc.fillColor("#f7f4ea").font("Times-Italic").fontSize(6);
       doc.text(pdfSafe(card.quote), cx - badgeR + 3, cy - 8, { width: badgeR * 2 - 6, align: "center" });
     }
-    const textW = width - fittedPhotoW - 24;
+    const textW = width - photoW - 24;
     doc.fillColor(COLORS.forest).font("Times-Bold").fontSize(14);
     doc.text(pdfSafe(card.name), left + 10, y + 10, { width: textW });
     doc.fillColor(COLORS.sage).font("Helvetica-Bold").fontSize(8);
