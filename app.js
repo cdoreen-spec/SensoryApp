@@ -13143,6 +13143,106 @@ function renderTrailProfilePageFigure({ src, alt, width, height, className = "" 
     </figure>`;
 }
 
+function trailOverviewIcon(kind) {
+  if (kind === "observer") {
+    return `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 24c4.8-8 11.2-12 16-12s11.2 4 16 12c-4.8 8-11.2 12-16 12S12.8 32 8 24z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="24" cy="24" r="4.2" fill="currentColor"/></svg>`;
+  }
+  if (kind === "explorer") {
+    return `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="24" cy="24" r="11" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M24 10.5v4.2M24 33.3v4.2M10.5 24h4.2M33.3 24h4.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M24 16.5l3.4 9.2-3.4 2.2-3.4-2.2z" fill="currentColor"/></svg>`;
+  }
+  return `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16 34c0-8 6-8 8-14s2-8 8-8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><path d="M29 10.5l5 3.2-5 3.2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
+function trailOverviewCards(copy, isParent) {
+  return [
+    {
+      id: "observer",
+      name: copy.teenCrewObserverName,
+      tag: copy.teenCrewObserverTag,
+      summary: isParent ? copy.teenCrewObserverSummaryParent : copy.teenCrewObserverSummary,
+      traits: copy.trailOverviewObserverTraits || [],
+      quote: copy.trailOverviewObserverQuote,
+      img: "assets/trail-overview-observer.jpg?v=20261223b",
+      alt: copy.teenCrewObserverName,
+    },
+    {
+      id: "adaptor",
+      name: copy.teenCrewAdaptorName,
+      tag: copy.teenCrewAdaptorTag,
+      summary: isParent ? copy.teenCrewAdaptorSummaryParent : copy.teenCrewAdaptorSummary,
+      traits: copy.trailOverviewAdaptorTraits || [],
+      quote: copy.trailOverviewAdaptorQuote,
+      img: "assets/trail-overview-adaptor.jpg?v=20261223d",
+      alt: copy.teenCrewAdaptorName,
+    },
+    {
+      id: "explorer",
+      name: copy.teenCrewExplorerName,
+      tag: copy.teenCrewExplorerTag,
+      summary: isParent ? copy.teenCrewExplorerSummaryParent : copy.teenCrewExplorerSummary,
+      traits: copy.trailOverviewExplorerTraits || [],
+      quote: copy.trailOverviewExplorerQuote,
+      img: "assets/trail-overview-explorer.jpg?v=20261223b",
+      alt: copy.teenCrewExplorerName,
+    },
+  ];
+}
+
+function renderTrailOverviewSheet(copy, { title, isParent }) {
+  const lead = isParent ? copy.trailOverviewLeadParent || copy.trailOverviewLead : copy.trailOverviewLead;
+  const footer = isParent
+    ? copy.trailOverviewFooterParent || copy.trailOverviewFooter
+    : copy.trailOverviewFooter;
+  const cards = trailOverviewCards(copy, isParent)
+    .map(
+      (card) => `
+      <article class="trail-overview-card trail-overview-card--${card.id}">
+        <div class="trail-overview-card__copy">
+          <div class="trail-overview-card__head">
+            <span class="trail-overview-card__icon">${trailOverviewIcon(card.id)}</span>
+            <div>
+              <h4 class="trail-overview-card__name">${escapeHtml(card.name || "")}</h4>
+              <p class="trail-overview-card__tag">${escapeHtml(card.tag || "")}</p>
+            </div>
+          </div>
+          <p class="trail-overview-card__summary">${escapeHtml(card.summary || "")}</p>
+          <ul class="trail-overview-card__traits">
+            ${(card.traits || []).map((trait) => `<li>${escapeHtml(trait)}</li>`).join("")}
+          </ul>
+        </div>
+        <figure class="trail-overview-card__photo">
+          <img src="${escapeHtml(card.img)}" alt="${escapeHtml(card.alt || "")}" width="696" height="768" loading="eager" decoding="async" />
+          ${card.quote ? `<figcaption class="trail-overview-card__quote">${escapeHtml(card.quote)}</figcaption>` : ""}
+        </figure>
+      </article>`
+    )
+    .join("");
+
+  return `
+    <div class="trail-overview-sheet">
+      <header class="trail-overview-sheet__hero">
+        <div class="trail-overview-sheet__intro">
+          <img class="trail-overview-sheet__logo" src="assets/logo.png" alt="" width="52" height="52" />
+          <h3 id="trail-overview-title" class="trail-overview-sheet__title">${escapeHtml(title)}</h3>
+          ${lead ? `<p class="trail-overview-sheet__lead">${escapeHtml(lead)}</p>` : ""}
+        </div>
+        <div class="trail-overview-sheet__scene" aria-hidden="true">
+          <img src="assets/outeniqua-trail-hero.png" alt="" width="1536" height="1024" />
+        </div>
+      </header>
+      <div class="trail-overview-sheet__cards">${cards}</div>
+      ${
+        footer
+          ? `<footer class="trail-overview-sheet__footer">
+        <span class="trail-overview-sheet__sprig" aria-hidden="true"></span>
+        <p>${escapeHtml(footer)}</p>
+        <span class="trail-overview-sheet__ridge" aria-hidden="true"></span>
+      </footer>`
+          : ""
+      }
+    </div>`;
+}
+
 function renderSensoryTrailOverview(pageEntry) {
   if (!shouldShowTrailProfile()) return "";
   const copy = currentUi();
@@ -13151,35 +13251,9 @@ function renderSensoryTrailOverview(pageEntry) {
   const title = isParent
     ? copy.teenCrewOverviewTitleParent || copy.teenCrewOverviewTitle
     : copy.teenCrewOverviewTitle;
-  const overviewQuote = copy.teenTrailOverviewQuote || "";
-  const overviewIntro = copy.teenTrailOverviewIntro || "";
-
   return `
-    <section class="profile-section trail-profile trail-profile--page${isTeen ? " trail-profile--overview-teen" : ""}"${reportPageAttrs(pageEntry)} aria-labelledby="trail-overview-title">
-      ${
-        isTeen && (overviewQuote || overviewIntro)
-          ? `
-      <div class="trail-profile__overview-copy">
-        <h3 id="trail-overview-title" class="trail-profile__overview-title">${escapeHtml(title)}</h3>
-        ${
-          overviewQuote
-            ? `
-        <blockquote class="trail-profile__overview-quote">
-          <p>${escapeHtml(overviewQuote)}</p>
-        </blockquote>`
-            : ""
-        }
-        ${overviewIntro ? `<p class="trail-profile__overview-intro">${escapeHtml(overviewIntro)}</p>` : ""}
-      </div>`
-          : `<h3 id="trail-overview-title" class="visually-hidden">${escapeHtml(title)}</h3>`
-      }
-      ${renderTrailProfilePageFigure({
-        src: "assets/sensory-trail-profile.png?v=20260909x",
-        alt: copy.teenCrewSummaryAria,
-        width: 682,
-        height: 1024,
-        className: "trail-profile__figure--overview",
-      })}
+    <section class="profile-section trail-profile trail-profile--page trail-profile--overview${isTeen ? " trail-profile--overview-teen" : ""}"${reportPageAttrs(pageEntry)} aria-labelledby="trail-overview-title">
+      ${renderTrailOverviewSheet(copy, { title, isParent })}
       ${reportPageNumberHtml(copy, pageEntry?.page)}
       <div class="print-page-motif print-only" aria-hidden="true"></div>
     </section>`;

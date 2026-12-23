@@ -543,6 +543,162 @@ function drawCoupleWork(writer, record, copy) {
   lines.forEach((line) => writer.body(line));
 }
 
+function drawCoverImage(doc, file, x, y, w, h, radius = 8) {
+  if (!file) return;
+  try {
+    doc.save();
+    doc.roundedRect(x, y, w, h, radius).clip();
+    doc.image(file, x, y, { cover: [w, h], align: "center", valign: "center" });
+    doc.restore();
+  } catch (_) {
+    try {
+      doc.restore();
+    } catch (_) {
+      /* keep going if a photo cannot be placed */
+    }
+  }
+}
+
+function drawFitImage(doc, file, x, y, w, h, radius = 8) {
+  if (!file) return;
+  try {
+    doc.save();
+    doc.roundedRect(x, y, w, h, radius).clip();
+    doc.rect(x, y, w, h).fillColor("#c5b89a").fill();
+    const image = doc.openImage(file);
+    const scale = Math.min(w / image.width, h / image.height);
+    const drawW = image.width * scale;
+    const drawH = image.height * scale;
+    doc.image(image, x + (w - drawW) / 2, y + (h - drawH) / 2, {
+      width: drawW,
+      height: drawH,
+    });
+    doc.restore();
+  } catch (_) {
+    try {
+      doc.restore();
+    } catch (_) {
+      /* keep going if a photo cannot be placed */
+    }
+  }
+}
+
+function drawTrailOverviewPage(writer, doc, record, copy) {
+  writer.newPage();
+  const isParent = respondentOf(record) === "parent";
+  const title = isParent
+    ? copy.teenCrewOverviewTitleParent || copy.teenCrewOverviewTitle
+    : copy.teenCrewOverviewTitle;
+  const lead = isParent ? copy.trailOverviewLeadParent || copy.trailOverviewLead : copy.trailOverviewLead;
+  const footer = isParent
+    ? copy.trailOverviewFooterParent || copy.trailOverviewFooter
+    : copy.trailOverviewFooter;
+  const left = MARGIN.left;
+  const width = contentWidth();
+  let y = writer.state.y;
+
+  doc.rect(0, 40, PAGE.width, PAGE.height - 40).fillColor("#f6f1e6").fill();
+
+  const logo = assetFile("logo.png");
+  if (logo) {
+    try {
+      doc.image(logo, left, y, { width: 28, height: 28 });
+    } catch (_) {
+      /* title still works without the logo */
+    }
+  }
+  const hero = assetFile("outeniqua-trail-hero.png");
+  const heroW = width * 0.38;
+  const heroH = 78;
+  const heroX = left + width - heroW;
+  const headerTextW = heroX - left - 12;
+  doc.fillColor(COLORS.forest).font("Times-Bold").fontSize(17);
+  doc.text(pdfSafe(title), left + 36, y + 2, { width: headerTextW - 36 });
+  y = Math.max(y + 34, doc.y + 4);
+  if (lead) {
+    doc.fillColor(COLORS.ink).font("Helvetica").fontSize(9);
+    doc.text(pdfSafe(lead), left, y, { width: headerTextW });
+    y = doc.y + 8;
+  }
+
+  drawCoverImage(doc, hero, heroX, writer.state.y, heroW, heroH, 8);
+  y = Math.max(y, writer.state.y + heroH + 10);
+
+  const cards = [
+    {
+      name: copy.teenCrewObserverName,
+      tag: copy.teenCrewObserverTag,
+      summary: isParent ? copy.teenCrewObserverSummaryParent : copy.teenCrewObserverSummary,
+      traits: copy.trailOverviewObserverTraits || [],
+      quote: copy.trailOverviewObserverQuote,
+      img: assetFile("trail-overview-observer.jpg"),
+    },
+    {
+      name: copy.teenCrewAdaptorName,
+      tag: copy.teenCrewAdaptorTag,
+      summary: isParent ? copy.teenCrewAdaptorSummaryParent : copy.teenCrewAdaptorSummary,
+      traits: copy.trailOverviewAdaptorTraits || [],
+      quote: copy.trailOverviewAdaptorQuote,
+      img: assetFile("trail-overview-adaptor.jpg"),
+      fitPhoto: true,
+    },
+    {
+      name: copy.teenCrewExplorerName,
+      tag: copy.teenCrewExplorerTag,
+      summary: isParent ? copy.teenCrewExplorerSummaryParent : copy.teenCrewExplorerSummary,
+      traits: copy.trailOverviewExplorerTraits || [],
+      quote: copy.trailOverviewExplorerQuote,
+      img: assetFile("trail-overview-explorer.jpg"),
+    },
+  ];
+
+  const footerH = 36;
+  const available = writer.bottom - y - footerH - 8;
+  const cardH = Math.max(148, Math.floor((available - 12) / 3));
+  const photoW = 168;
+
+  cards.forEach((card) => {
+    doc.roundedRect(left, y, width, cardH, 8).fillColor("#fffdf8").fill();
+    doc.roundedRect(left, y, width, cardH, 8).strokeColor("#d7e0d4").lineWidth(0.8).stroke();
+    const photoH = cardH - 16;
+    const fittedPhotoW = card.fitPhoto ? Math.round(photoH * (684 / 706)) : photoW;
+    const photoX = left + width - fittedPhotoW - 8;
+    const photoY = y + 8;
+    if (card.fitPhoto) drawFitImage(doc, card.img, photoX, photoY, fittedPhotoW, photoH, 7);
+    else drawCoverImage(doc, card.img, photoX, photoY, photoW, photoH, 7);
+    if (card.quote) {
+      const badgeR = card.fitPhoto ? 16 : 22;
+      const cx = photoX + fittedPhotoW - badgeR - 6;
+      const cy = photoY + badgeR + 6;
+      doc.circle(cx, cy, badgeR).fillColor("#3f6a52").fill();
+      doc.fillColor("#f7f4ea").font("Times-Italic").fontSize(card.fitPhoto ? 6 : 7);
+      doc.text(pdfSafe(card.quote), cx - badgeR + 3, cy - 8, { width: badgeR * 2 - 6, align: "center" });
+    }
+    const textW = width - fittedPhotoW - 24;
+    doc.fillColor(COLORS.forest).font("Times-Bold").fontSize(14);
+    doc.text(pdfSafe(card.name), left + 10, y + 10, { width: textW });
+    doc.fillColor(COLORS.sage).font("Helvetica-Bold").fontSize(8);
+    doc.text(pdfSafe(card.tag).toUpperCase(), left + 10, doc.y + 1, { width: textW });
+    doc.fillColor(COLORS.ink).font("Helvetica").fontSize(9.4);
+    doc.text(pdfSafe(card.summary), left + 10, doc.y + 4, { width: textW });
+    let traitY = doc.y + 5;
+    (card.traits || []).forEach((trait) => {
+      doc.fillColor("#6d8b68").circle(left + 14, traitY + 4.4, 1.6).fill();
+      doc.fillColor(COLORS.ink).font("Helvetica").fontSize(8.5);
+      doc.text(pdfSafe(trait), left + 20, traitY, { width: textW - 12 });
+      traitY = doc.y + 2;
+    });
+    y += cardH + 6;
+  });
+
+  if (footer) {
+    doc.roundedRect(left, y, width, footerH, 7).fillColor("#fffdf8").fill();
+    doc.fillColor(COLORS.ink).font("Helvetica").fontSize(9);
+    doc.text(pdfSafe(footer), left + 10, y + 9, { width: width - 20 });
+  }
+  writer.state.y = writer.bottom;
+}
+
 function drawFullReport(doc, record) {
   const engine = loadEngine();
   const language = languageOf(record);
@@ -559,7 +715,7 @@ function drawFullReport(doc, record) {
 
   drawCover(writer, doc, record, copy, overall);
 
-  writer.imagePage(assetFile("sensory-trail-profile.png"), copy.teenCrewOverviewTitle);
+  drawTrailOverviewPage(writer, doc, record, copy);
 
   writer.newPage();
   writer.kicker(copy.teenCrewKicker);
