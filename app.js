@@ -13172,7 +13172,7 @@ function trailOverviewCards(copy, isParent) {
       summary: isParent ? copy.teenCrewAdaptorSummaryParent : copy.teenCrewAdaptorSummary,
       traits: copy.trailOverviewAdaptorTraits || [],
       quote: copy.trailOverviewAdaptorQuote,
-      img: "assets/trail-overview-adaptor.jpg?v=20261223b",
+      img: "assets/trail-overview-adaptor.jpg?v=20261223d",
       alt: copy.teenCrewAdaptorName,
     },
     {

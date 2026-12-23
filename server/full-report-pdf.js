@@ -559,6 +559,30 @@ function drawCoverImage(doc, file, x, y, w, h, radius = 8) {
   }
 }
 
+function drawFitImage(doc, file, x, y, w, h, radius = 8) {
+  if (!file) return;
+  try {
+    doc.save();
+    doc.roundedRect(x, y, w, h, radius).clip();
+    doc.rect(x, y, w, h).fillColor("#c5b89a").fill();
+    const image = doc.openImage(file);
+    const scale = Math.min(w / image.width, h / image.height);
+    const drawW = image.width * scale;
+    const drawH = image.height * scale;
+    doc.image(image, x + (w - drawW) / 2, y + (h - drawH) / 2, {
+      width: drawW,
+      height: drawH,
+    });
+    doc.restore();
+  } catch (_) {
+    try {
+      doc.restore();
+    } catch (_) {
+      /* keep going if a photo cannot be placed */
+    }
+  }
+}
+
 function drawTrailOverviewPage(writer, doc, record, copy) {
   writer.newPage();
   const isParent = respondentOf(record) === "parent";
@@ -616,6 +640,7 @@ function drawTrailOverviewPage(writer, doc, record, copy) {
       traits: copy.trailOverviewAdaptorTraits || [],
       quote: copy.trailOverviewAdaptorQuote,
       img: assetFile("trail-overview-adaptor.jpg"),
+      fitPhoto: true,
     },
     {
       name: copy.teenCrewExplorerName,
@@ -635,18 +660,21 @@ function drawTrailOverviewPage(writer, doc, record, copy) {
   cards.forEach((card) => {
     doc.roundedRect(left, y, width, cardH, 8).fillColor("#fffdf8").fill();
     doc.roundedRect(left, y, width, cardH, 8).strokeColor("#d7e0d4").lineWidth(0.8).stroke();
-    const photoX = left + width - photoW - 8;
-    const photoY = y + 8;
     const photoH = cardH - 16;
-    drawCoverImage(doc, card.img, photoX, photoY, photoW, photoH, 7);
+    const fittedPhotoW = card.fitPhoto ? Math.round(photoH * (684 / 706)) : photoW;
+    const photoX = left + width - fittedPhotoW - 8;
+    const photoY = y + 8;
+    if (card.fitPhoto) drawFitImage(doc, card.img, photoX, photoY, fittedPhotoW, photoH, 7);
+    else drawCoverImage(doc, card.img, photoX, photoY, photoW, photoH, 7);
     if (card.quote) {
-      const cx = photoX + photoW - 28;
-      const cy = photoY + 26;
-      doc.circle(cx, cy, 22).fillColor("#3f6a52").fill();
-      doc.fillColor("#f7f4ea").font("Times-Italic").fontSize(7);
-      doc.text(pdfSafe(card.quote), cx - 18, cy - 10, { width: 36, align: "center" });
+      const badgeR = card.fitPhoto ? 16 : 22;
+      const cx = photoX + fittedPhotoW - badgeR - 6;
+      const cy = photoY + badgeR + 6;
+      doc.circle(cx, cy, badgeR).fillColor("#3f6a52").fill();
+      doc.fillColor("#f7f4ea").font("Times-Italic").fontSize(card.fitPhoto ? 6 : 7);
+      doc.text(pdfSafe(card.quote), cx - badgeR + 3, cy - 8, { width: badgeR * 2 - 6, align: "center" });
     }
-    const textW = width - photoW - 24;
+    const textW = width - fittedPhotoW - 24;
     doc.fillColor(COLORS.forest).font("Times-Bold").fontSize(14);
     doc.text(pdfSafe(card.name), left + 10, y + 10, { width: textW });
     doc.fillColor(COLORS.sage).font("Helvetica-Bold").fontSize(8);
