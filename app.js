@@ -12392,6 +12392,12 @@ function renderSensoryChangeResults(pageEntry) {
   const text = (state.sensoryChange || "").trim();
   if (!text) return "";
   const copy = currentUi();
+  const homePrintPhoto =
+    state.respondent === "adult" && state.lifeContext === "home"
+      ? `<figure class="sensory-change-results__print-photo print-only" aria-hidden="true">
+        <img src="assets/home-life-adult.png" alt="" width="1024" height="682" />
+      </figure>`
+      : "";
   return `
     <section class="profile-section ideal-saturday-results sensory-change-results"${reportPageAttrs(pageEntry)} aria-labelledby="sensory-change-results-title">
       <p class="profile-kicker">${escapeHtml(copy.sensoryChangeTag)}</p>
@@ -12401,6 +12407,7 @@ function renderSensoryChangeResults(pageEntry) {
       <blockquote class="ideal-saturday-results__quote">
         <p>${escapeHtml(text)}</p>
       </blockquote>
+      ${homePrintPhoto}
       ${reportPageNumberHtml(copy, pageEntry?.page)}
       <div class="print-page-motif print-only" aria-hidden="true"></div>
     </section>
@@ -14649,6 +14656,7 @@ async function buildPortableReportHtml({ couple = false } = {}) {
   clone.classList.add("print-sensory-results", "report-file-screen");
   if (state.respondent === "parent") clone.classList.add("print-parent-report");
   if (state.respondent === "teen") clone.classList.add("print-teen-report");
+  if (state.respondent === "adult" && state.lifeContext === "home") clone.classList.add("print-home-report");
   if (couple) clone.classList.add("print-couple-merge");
   await inlineReportImages(clone);
   const screenPrintCss = css.replace(/@media print/g, "@media screen");
@@ -14914,7 +14922,10 @@ function appendPaginatedBlock(stack, el, label) {
       parent.appendChild(node);
       if (!sheetOverflows(page)) continue;
       parent.removeChild(node);
-      const keepTogether = node.nodeType === 1 && [...node.classList].some((name) => name.includes("card"));
+      const keepTogether = node.nodeType === 1 && (
+        [...node.classList].some((name) => name.includes("card")) ||
+        node.classList.contains("brief-scores__home-rest")
+      );
       if (!keepTogether && node.nodeType === 1 && node.children.length > 0) {
         const atSectionRoot = parent === host;
         const hostBefore = host;
@@ -15246,10 +15257,40 @@ function fillPrintPreviewGaps(stack) {
 }
 
 /** On-screen A4 print layout. Used by ?print=1 so spacing can be reviewed without the print dialog. */
-async function enableOnScreenPrintPreview() {
+function applySensoryResultsPrintClasses() {
   document.body.classList.add("print-sensory-results");
   if (state.respondent === "parent") document.body.classList.add("print-parent-report");
   if (state.respondent === "teen") document.body.classList.add("print-teen-report");
+  if (state.respondent === "adult" && state.lifeContext === "home") {
+    document.body.classList.add("print-home-report");
+  }
+}
+
+function clearSensoryResultsPrintClasses() {
+  document.body.classList.remove(
+    "print-sensory-results",
+    "print-parent-report",
+    "print-teen-report",
+    "print-home-report"
+  );
+}
+
+function bindSensoryResultsPrintClasses() {
+  if (bindSensoryResultsPrintClasses.bound) return;
+  bindSensoryResultsPrintClasses.bound = true;
+  window.addEventListener("beforeprint", () => {
+    if (!sensoryReportIsOpen() || state.coupleShowMerge) return;
+    applySensoryResultsPrintClasses();
+  });
+  window.addEventListener("afterprint", () => {
+    if (document.body.classList.contains("print-preview-a4")) return;
+    if (document.body.classList.contains("print-couple-merge")) return;
+    clearSensoryResultsPrintClasses();
+  });
+}
+
+async function enableOnScreenPrintPreview() {
+  applySensoryResultsPrintClasses();
   if (document.body.classList.contains("print-couple-merge") || state.view === "couple-hub") {
     document.body.classList.add("print-couple-merge");
   }
@@ -15400,12 +15441,9 @@ async function enableOnScreenPrintPreview() {
 }
 
 function printSensoryResultsPacket() {
-  const isParent = state.respondent === "parent";
-  document.body.classList.add("print-sensory-results");
-  if (isParent) document.body.classList.add("print-parent-report");
-  if (state.respondent === "teen") document.body.classList.add("print-teen-report");
+  applySensoryResultsPrintClasses();
   const cleanup = () => {
-    document.body.classList.remove("print-sensory-results", "print-parent-report", "print-teen-report");
+    clearSensoryResultsPrintClasses();
     window.removeEventListener("afterprint", cleanup);
   };
   window.addEventListener("afterprint", cleanup);
@@ -20462,4 +20500,5 @@ async function bootApp() {
   maybeNotifyExpiringQuestionnaires();
 }
 
+bindSensoryResultsPrintClasses();
 bootApp();

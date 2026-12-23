@@ -15166,6 +15166,252 @@ body.is-pain-screen .site-footer {
     line-height: 1.45;
   }
 
+  /* Adult home print: keep each sheet filled and stop trailing blank pages */
+  body.print-home-report .sharing-summary,
+  body.print-home-report .results-dashboard-bar,
+  body.print-home-report .sample-preview-banner {
+    display: none !important;
+  }
+
+  body.print-home-report .profile-section--sense-support {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  body.print-home-report .profile-section--specific-results {
+    break-before: page;
+    page-break-before: always;
+    break-after: page;
+    page-break-after: always;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    padding: 0 0 8mm;
+  }
+
+  body.print-home-report .profile-section--specific-results h3 {
+    font-size: 16pt;
+    margin: 0 0 1.5mm;
+  }
+
+  body.print-home-report .profile-section--specific-results .profile-section__summary {
+    font-size: 8.5pt;
+    line-height: 1.3;
+    margin: 0 0 2.5mm;
+  }
+
+  body.print-home-report .profile-section--specific-results .print-nature-rule {
+    margin: 1.5mm auto 2mm;
+  }
+
+  body.print-home-report .profile-section--specific-results .specific-results__grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2.4mm;
+    align-items: stretch;
+  }
+
+  body.print-home-report .specific-results__card[data-domain="auditory"] {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  body.print-home-report .specific-results__card[data-domain="tactile"] {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  body.print-home-report .specific-results__card[data-domain="movement"] {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  body.print-home-report .profile-section--specific-results .specific-results__card {
+    padding: 2mm 2.2mm 1.4mm;
+    border-radius: 2.4mm;
+  }
+
+  body.print-home-report .profile-section--specific-results .specific-results__card-head {
+    gap: 1.6mm;
+    margin-bottom: 1.2mm;
+  }
+
+  body.print-home-report .profile-section--specific-results .specific-results__card-head h4 {
+    font-size: 11pt;
+  }
+
+  body.print-home-report .profile-section--specific-results .specific-results__icon {
+    width: 6.5mm;
+    height: 6.5mm;
+    font-size: 9pt;
+  }
+
+  body.print-home-report .profile-section--specific-results .specific-results__facet {
+    margin: 0 0 1.6mm;
+    padding: 1.6mm 1.8mm 1.8mm;
+    border-radius: 2mm;
+  }
+
+  body.print-home-report .profile-section--specific-results .specific-results__facet-title {
+    margin: 0 0 0.6mm;
+    font-size: 6.5pt;
+  }
+
+  body.print-home-report .profile-section--specific-results .specific-results__headline {
+    margin: 0 0 0.8mm;
+    font-size: 8.5pt;
+    line-height: 1.25;
+  }
+
+  body.print-home-report .profile-section--specific-results .specific-results__score,
+  body.print-home-report .profile-section--specific-results .specific-results__note,
+  body.print-home-report .profile-section--specific-results .specific-results__item {
+    font-size: 7.4pt;
+    line-height: 1.25;
+  }
+
+  body.print-home-report .profile-section--specific-results .specific-results__item {
+    padding: 0.3mm 0;
+  }
+
+  body.print-home-report .sensory-change-results {
+    display: block;
+    position: relative;
+    box-sizing: border-box;
+    break-before: page;
+    page-break-before: always;
+    break-after: page;
+    page-break-after: always;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    padding: 6mm 4mm 14mm;
+  }
+
+  body.print-home-report .sensory-change-results .ideal-saturday-results__quote,
+  body.print-home-report .sensory-change-results .ideal-saturday-results__quote p {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  body.print-home-report .sensory-change-results__print-photo {
+    display: block !important;
+    width: 100%;
+    height: 118mm;
+    margin: 8mm 0 0;
+    overflow: hidden;
+    border-radius: 3mm;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  body.print-home-report .sensory-change-results__print-photo img {
+    display: block;
+    width: 100%;
+    height: 118mm;
+    max-height: 118mm;
+    object-fit: cover;
+    object-position: center 42%;
+  }
+
+  body.print-home-report .sensory-change-results > .print-page-motif {
+    display: none !important;
+  }
+
+  body.print-home-report .sensory-change-results .report-page-number {
+    position: absolute;
+    right: 2mm;
+    bottom: 2mm;
+  }
+
+  body.print-sensory-results.print-home-report .profile-section.ideal-saturday-results.ideal-saturday-results--home {
+    break-before: page;
+    page-break-before: always;
+    break-after: auto;
+    page-break-after: auto;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Full-bleed sheets used a negative top margin, which painted the next
+     page into the previous sheet. Fill the printable area instead. */
+  body.print-home-report .results-intro.results-intro--home,
+  body.print-home-report .home-profile-cover,
+  body.print-home-report .trail-profile--page,
+  body.print-home-report .trail-profile--reveal,
+  body.print-home-report .trail-profile--matched,
+  body.print-home-report .trail-profile__figure,
+  body.print-home-report .brief-scores__home-rest,
+  body.print-home-report .profile-section.ideal-saturday-results.ideal-saturday-results--home {
+    margin-top: 0 !important;
+    overflow: hidden;
+  }
+
+  body.print-home-report .home-profile-cover,
+  body.print-home-report .brief-scores__home-rest,
+  body.print-home-report .profile-section.ideal-saturday-results.ideal-saturday-results--home {
+    height: 273mm;
+    min-height: 273mm;
+    max-height: 273mm;
+    margin-left: -7mm;
+    margin-right: -7mm;
+  }
+
+  /* Shared print padding made these sheets taller than one page, so the
+     page number spilled onto a blank sheet after the trail artwork. */
+  body.print-sensory-results.print-home-report .profile-section.trail-profile--page,
+  body.print-sensory-results.print-home-report .profile-section.trail-profile--reveal {
+    padding: 0;
+    position: relative;
+  }
+
+  body.print-home-report .trail-profile--page,
+  body.print-home-report .trail-profile--reveal,
+  body.print-home-report .trail-profile--matched {
+    max-height: 281mm;
+    overflow: hidden;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  body.print-home-report .trail-profile--reveal {
+    overflow: visible;
+  }
+
+  body.print-home-report .trail-profile__figure {
+    height: 273mm;
+    min-height: 273mm;
+    max-height: 273mm;
+    margin-left: -7mm;
+    margin-right: -7mm;
+  }
+
+  body.print-home-report .trail-profile--page .report-page-number {
+    right: 4mm;
+    bottom: 3mm;
+  }
+
+  body.print-sensory-results.print-home-report .trail-profile--page > h3.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  body.print-home-report .results-intro.results-intro--home {
+    break-after: page;
+    page-break-after: always;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* The shared print rule pads every section, which made the forest
+     rest page taller than one sheet and split the photo from the quote. */
+  body.print-sensory-results.print-home-report .profile-section.profile-section--brief-scores-home {
+    padding: 0;
+  }
+
   /* Overall pattern: stay on one page with the profile intro above */
   body.print-sensory-results .profile-section--overall {
     break-before: avoid;
