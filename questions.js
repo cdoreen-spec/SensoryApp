@@ -620,6 +620,41 @@ const QUESTIONNAIRE_UI = {
       "We all experience the world differently. Here are the three trail styles — then which one your child’s answers matched most closely.",
     teenCrewSummaryAria:
       "Infographic of the three sensory trail profiles: Sensory Observer, Sensory Adaptor, and Sensory Explorer",
+    trailOverviewLead:
+      "We all experience the world differently. Your results show which trail style most reflects you.",
+    trailOverviewLeadParent:
+      "We all experience the world differently. Your child’s results show which trail style most reflects them.",
+    trailOverviewFooter:
+      "There is no right or wrong profile. Your trail is unique, and understanding it is the first step to thriving on your journey.",
+    trailOverviewFooterParent:
+      "There is no right or wrong profile. Your child’s trail is unique, and understanding it is the first step to thriving on their journey.",
+    trailOverviewObserverQuote: "I notice the trail.",
+    trailOverviewAdaptorQuote: "I find my way.",
+    trailOverviewExplorerQuote: "I explore the trail.",
+    trailOverviewObserverTraits: [
+      "Keenly aware of sights, sounds, textures, smells, and subtle changes around you.",
+      "Easily affected by busy, noisy, or chaotic environments.",
+      "Need time to recharge and process.",
+      "Thoughtful, reflective, and observant.",
+      "Often pick up on others’ emotions and needs.",
+      "Thrive in calm, predictable routines and peaceful spaces.",
+    ],
+    trailOverviewAdaptorTraits: [
+      "Flexible and able to adjust to different environments.",
+      "Manageable awareness of sensory input.",
+      "Can enjoy both busy and quiet settings.",
+      "Use strategies to stay regulated and focused.",
+      "Seek balance, routine, and choices that still support you.",
+      "Often act as a bridge between different needs.",
+    ],
+    trailOverviewExplorerTraits: [
+      "Naturally drawn to movement, excitement, and novelty.",
+      "Need more stimulation to feel satisfied.",
+      "Enjoy challenges, variety, and fast-paced environments.",
+      "May get restless or bored in calm, quiet settings.",
+      "Thrive with exploration, risk-taking, and adventure.",
+      "Bring energy, enthusiasm, and spontaneity.",
+    ],
     teenCrewYouAre: "You are",
     teenCrewYouAreParent: "Your child is",
     teenCrewBadge: "That’s you",
@@ -1643,6 +1678,41 @@ const QUESTIONNAIRE_UI = {
       "Ons ervaar almal die wêreld verskillend. Hier is die drie roetestyle — en dan watter een jou kind se antwoorde die naaste gepas het.",
     teenCrewSummaryAria:
       "Infografika van die drie sensoriese roeteprofiele: Sensoriese Waarnemer, Sensoriese Aanpasser, en Sensoriese Verkenner",
+    trailOverviewLead:
+      "Ons ervaar almal die wêreld verskillend. Jou resultate wys watter roetestyl jou die meeste weerspieël.",
+    trailOverviewLeadParent:
+      "Ons ervaar almal die wêreld verskillend. Jou kind se resultate wys watter roetestyl hulle die meeste weerspieël.",
+    trailOverviewFooter:
+      "Daar is geen regte of verkeerde profiel nie. Jou roete is uniek, en om dit te verstaan is die eerste stap om op jou reis te floreer.",
+    trailOverviewFooterParent:
+      "Daar is geen regte of verkeerde profiel nie. Jou kind se roete is uniek, en om dit te verstaan is die eerste stap om op hul reis te floreer.",
+    trailOverviewObserverQuote: "Ek let op die roete.",
+    trailOverviewAdaptorQuote: "Ek vind my pad.",
+    trailOverviewExplorerQuote: "Ek verken die roete.",
+    trailOverviewObserverTraits: [
+      "Fyn bewus van sig, klank, teksture, reuke en subtiele veranderinge om jou.",
+      "Word maklik geraak deur besige, raserige of chaotiese omgewings.",
+      "Het tyd nodig om te herlaai en te verwerk.",
+      "Bedagsaam, nadenkend en oplettend.",
+      "Merk dikwels ander se emosies en behoeftes op.",
+      "Floreer in kalm, voorspelbare roetines en rustige ruimtes.",
+    ],
+    trailOverviewAdaptorTraits: [
+      "Buigsaam en in staat om by verskillende omgewings aan te pas.",
+      "Hanteerbare bewustheid van sensoriese insette.",
+      "Kan beide besige en stil omgewings geniet.",
+      "Gebruik strategieë om gereguleerd en gefokus te bly.",
+      "Soek balans, roetine en keuses wat jou steeds ondersteun.",
+      "Tree dikwels op as brug tussen verskillende behoeftes.",
+    ],
+    trailOverviewExplorerTraits: [
+      "Word natuurlik aangetrek tot beweging, opwinding en nuwigheid.",
+      "Het meer stimulasie nodig om bevredig te voel.",
+      "Geniet uitdagings, afwisseling en vinnige omgewings.",
+      "Kan rusteloos of verveeld raak in kalm, stil omgewings.",
+      "Floreer met verkenning, risiko en avontuur.",
+      "Bring energie, entoesiasme en spontaneïteit.",
+    ],
     teenCrewYouAre: "Jy is",
     teenCrewYouAreParent: "Jou kind is",
     teenCrewBadge: "Dis jy",
